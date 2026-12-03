@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { runAnalysisAction } from "@/app/actions/technical";
 import { addInspectionNoteAction, archiveInspectionAction, assignInspectionAction, returnInspectionAction } from "@/app/actions/inspections";
 import { InspectionEditor } from "@/components/inspections/InspectionEditor";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -11,8 +12,11 @@ import { enforceRoute, hasPermission } from "@/lib/auth";
 import { INSPECTION_CATEGORIES, INSPECTION_STATUS, RETURNABLE_STATUSES, type InspectionStatus } from "@/lib/inspections/model";
 import { getInspectionFor, inspectionNotesFor, InspectionError, listAttachments, loadDocument, submissionsFor } from "@/lib/inspections/service";
 import { getSetting } from "@/lib/settings";
+import { REPORT_STATUS, reportsForInspection } from "@/lib/technical/service";
 import { usersWithRole } from "@/lib/users";
 import { fmtDate } from "@/lib/util";
+
+export const maxDuration = 300; // "Run analysis now" executes the Technical Agent in this request
 
 export default async function InspectionPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const user = await enforceRoute();
@@ -34,6 +38,9 @@ export default async function InspectionPage({ params, searchParams }: { params:
     getSetting("inspection"),
     access.canManage ? usersWithRole("TECHNICIAN") : Promise.resolve([]),
   ]);
+  const seeTechnical = hasPermission(user, "technical.view");
+  const reports = seeTechnical ? await reportsForInspection(id) : [];
+  const canRunAnalysis = hasPermission(user, "technical.validate") && ["SUBMITTED", "AI_ANALYSIS", "FOR_TECHNICAL_VALIDATION"].includes(insp.status) && !insp.deletedAt;
   const status = INSPECTION_STATUS[insp.status];
   const canSeeProject = hasPermission(user, "projects.view") || project?.assignedTechnicianId === user.id;
   const category = INSPECTION_CATEGORIES.find((c) => c.key === insp.category)?.label ?? insp.category;
@@ -54,8 +61,44 @@ export default async function InspectionPage({ params, searchParams }: { params:
       {insp.status === "RETURNED_FOR_REVISION" && insp.returnInstructions && (
         <div className="notice"><b>Returned for revision {insp.returnedAt ? `(${fmtDate(insp.returnedAt)})` : ""}:</b> {insp.returnInstructions}</div>
       )}
+      {insp.status === "VALIDATED" && <div className="flash ok">Technically validated – this inspection is final.</div>}
       {["SUBMITTED", "AI_ANALYSIS", "FOR_TECHNICAL_VALIDATION"].includes(insp.status) && (
         <div className="flash ok">Submitted {insp.submittedAt ? fmtDate(insp.submittedAt) : ""} – locked while the technical team reviews it.</div>
+      )}
+
+      {seeTechnical && (reports.length > 0 || canRunAnalysis) && (
+        <div className="card no-print">
+          <div className="row between">
+            <h2 style={{ margin: 0 }}>Technical analysis</h2>
+            {canRunAnalysis && (
+              <form action={runAnalysisAction}>
+                <input type="hidden" name="inspectionId" value={id} />
+                <input type="hidden" name="back" value={`/inspections/${id}`} />
+                <SubmitButton className="small" confirm={reports.some((r) => r.status === "FOR_VALIDATION") ? "Replace the current draft report with a new analysis?" : undefined}>
+                  {reports.some((r) => r.status === "FOR_VALIDATION") ? "Re-run analysis" : "Run analysis now"}
+                </SubmitButton>
+              </form>
+            )}
+          </div>
+          {reports.length === 0 ? (
+            <p className="small muted" style={{ marginTop: 8 }}>Queued for the Technical Agent – the scheduler processes it within a few minutes.</p>
+          ) : (
+            <table className="mt-2">
+              <thead><tr><th>Report</th><th>Version</th><th>AI</th><th>Status</th><th>Created</th></tr></thead>
+              <tbody>
+                {reports.map((r) => (
+                  <tr key={r.id}>
+                    <td><Link href={`/technical/${r.id}`}><b>{r.code}</b></Link></td>
+                    <td className="small">inspection v{r.inspectionVersion} · rev {r.revision}</td>
+                    <td className="small">{r.aiStatus.toLowerCase()}</td>
+                    <td><span className={`badge ${REPORT_STATUS[r.status]?.tone ?? ""}`}>{REPORT_STATUS[r.status]?.label ?? r.status}</span></td>
+                    <td className="small muted">{fmtDate(r.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
       )}
 
       <InspectionEditor
@@ -98,7 +141,7 @@ export default async function InspectionPage({ params, searchParams }: { params:
                 <textarea name="instructions" required minLength={5} rows={3} />
               </Field>
               <SubmitButton className="secondary">Return for revision</SubmitButton>
-              <p className="small muted" style={{ marginTop: 8 }}>Validation is part of the technical analysis stage (Phase 4) and always needs a human reviewer.</p>
+              <p className="small muted" style={{ marginTop: 8 }}>Validation happens on the technical report and always needs a human reviewer.</p>
             </form>
           )}
           {access.canManage && (

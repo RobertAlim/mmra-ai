@@ -1,7 +1,7 @@
 /** Executive dashboard figures – all computed from live records (no sample data). */
 import { and, count, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { agentExecutions, aiAgents, approvals, leadActivities, leads, projectActivities, projects, siteInspections } from "@/db/schema";
+import { agentExecutions, aiAgents, approvals, leadActivities, leads, projectActivities, projects, siteInspections, technicalReports } from "@/db/schema";
 import { aiConfigured } from "./ai/provider";
 import { AGENT_KEYS } from "./agents/registry";
 import { OPEN_PROJECT_STATUSES, PROJECT_STATUS } from "./projects";
@@ -82,6 +82,13 @@ export async function dashboardData(opts: { technicianId?: string } = {}) {
     .from(siteInspections)
     .where(and(isNull(siteInspections.deletedAt), sql`${siteInspections.status} <> 'VALIDATED'`, opts.technicianId ? eq(siteInspections.assignedTechnicianId, opts.technicianId) : undefined));
 
+  // Technical KPI counts technical reports awaiting a supervisor's validation (Phase 4).
+  const [reportsPending] = await db
+    .select({ n: count() })
+    .from(technicalReports)
+    .innerJoin(projects, eq(projects.id, technicalReports.projectId))
+    .where(and(eq(technicalReports.status, "FOR_VALIDATION"), opts.technicianId ? eq(projects.assignedTechnicianId, opts.technicianId) : undefined));
+
   const aiOk = aiConfigured();
   const systemStatus = !aiOk ? "AI provider key missing" : agentPanel.some((a) => !a.ok) ? "Attention needed" : "All Systems Online";
 
@@ -95,7 +102,7 @@ export async function dashboardData(opts: { technicianId?: string } = {}) {
       activeProjects,
       projectsTrend: trend(projNow.n, projBefore.n),
       siteInspections: Number(openInspections.n),
-      technicalPending: statusCount(["TECHNICAL_DESIGN"]),
+      technicalPending: Number(reportsPending.n),
       quotationsPending,
       proposalsPending,
     },

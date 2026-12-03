@@ -9,6 +9,7 @@
  *   SITE INSPECTIONS  site_inspections, inspection_areas, inspection_drawings, camera_locations,
  *                     cable_measurements, inspection_equipment, power_assessments,
  *                     inspection_attachments, inspection_notes, inspection_submissions   (Phase 3)
+ *   TECHNICAL         technical_reports, technical_bom_items, technical_validations   (Phase 4)
  *   AI AGENTS         ai_agents, agent_tasks, agent_executions, agent_messages, agent_usage_logs,
  *                     model_prices, research_cache
  * Carried over from the Sales & Marketing module (refactored in later phases)
@@ -744,6 +745,77 @@ export const inspectionSubmissions = pgTable(
   (t) => [index("inspection_submissions_insp_idx").on(t.inspectionId)],
 );
 
+// ───────────────────────────── TECHNICAL ASSESSMENT (Phase 4) ─────────────────────────────
+// A technical report is produced from one submitted inspection snapshot: deterministic calculations
+// by application code + an AI draft analysis. It contains no prices. Only a human validates it.
+
+export const technicalReports = pgTable(
+  "technical_reports",
+  {
+    id: id(),
+    code: text("code").notNull().unique(), // TR-2026-0001
+    projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "restrict" }),
+    inspectionId: uuid("inspection_id").notNull().references(() => siteInspections.id, { onDelete: "restrict" }),
+    submissionId: uuid("submission_id").references(() => inspectionSubmissions.id, { onDelete: "set null" }),
+    inspectionVersion: integer("inspection_version").notNull(),
+    revision: integer("revision").notNull().default(1),
+    status: text("status").notNull().default("GENERATING"), // GENERATING | FOR_VALIDATION | VALIDATED | SUPERSEDED | FAILED
+    aiStatus: text("ai_status").notNull().default("PENDING"), // PENDING | COMPLETED | UNAVAILABLE | FAILED
+    aiError: text("ai_error").notNull().default(""),
+    aiModel: text("ai_model").notNull().default(""),
+    aiCost: doublePrecision("ai_cost").notNull().default(0),
+    photosAnalyzed: integer("photos_analyzed").notNull().default(0),
+    summary: text("summary").notNull().default(""),
+    designInputs: text("design_inputs").notNull().default("{}"), // JSON DesignInputs (editable by the supervisor)
+    calculations: text("calculations").notNull().default("{}"), // JSON deterministic results
+    analysis: text("analysis").notNull().default("{}"), // JSON AI draft (validated against the inspection)
+    reviewerNotes: text("reviewer_notes").notNull().default(""),
+    version: integer("version").notNull().default(1),
+    validatedById: uuid("validated_by_id").references(() => users.id, { onDelete: "set null" }),
+    validatedAt: ts("validated_at"),
+    createdBy: text("created_by").notNull().default("system"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("technical_reports_inspection_idx").on(t.inspectionId), index("technical_reports_status_idx").on(t.status), index("technical_reports_project_idx").on(t.projectId)],
+);
+
+/** Technical Bill of Materials – quantities and specifications only, never prices. */
+export const technicalBomItems = pgTable(
+  "technical_bom_items",
+  {
+    id: id(),
+    reportId: uuid("report_id").notNull().references(() => technicalReports.id, { onDelete: "cascade" }),
+    category: text("category").notNull(),
+    description: text("description").notNull(),
+    specification: text("specification").notNull().default(""),
+    quantity: qty("quantity").notNull(),
+    unit: text("unit").notNull().default("pc"),
+    basis: text("basis").notNull().default(""), // where the quantity comes from
+    source: text("source").notNull(), // TECHNICIAN_DATA | CALCULATED | AI_SUGGESTION | SUPERVISOR
+    edited: boolean("edited").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("technical_bom_report_idx").on(t.reportId)],
+);
+
+/** Every human validation decision, with the checklist and a frozen copy of the BOM. */
+export const technicalValidations = pgTable(
+  "technical_validations",
+  {
+    id: id(),
+    reportId: uuid("report_id").notNull().references(() => technicalReports.id, { onDelete: "cascade" }),
+    decision: text("decision").notNull(), // VALIDATED | RETURNED_TO_TECHNICIAN | RERUN_REQUESTED
+    notes: text("notes").notNull().default(""),
+    checklist: text("checklist").notNull().default("{}"),
+    bomSnapshot: text("bom_snapshot").notNull().default("[]"),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    userLabel: text("user_label").notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (t) => [index("technical_validations_report_idx").on(t.reportId)],
+);
+
 // ───────────────────────────── PRICING (interim, replaced in Phase 5) ─────────────────────────────
 
 export const products = pgTable("products", {
@@ -1017,6 +1089,15 @@ export const inspectionEquipmentRelations = relations(inspectionEquipment, ({ on
 export const inspectionAttachmentsRelations = relations(inspectionAttachments, ({ one }) => ({ inspection: one(siteInspections, { fields: [inspectionAttachments.inspectionId], references: [siteInspections.id] }) }));
 export const inspectionNotesRelations = relations(inspectionNotes, ({ one }) => ({ inspection: one(siteInspections, { fields: [inspectionNotes.inspectionId], references: [siteInspections.id] }) }));
 export const cameraLocationsRelations = relations(cameraLocations, ({ one }) => ({ inspection: one(siteInspections, { fields: [cameraLocations.inspectionId], references: [siteInspections.id] }) }));
+export const technicalReportsRelations = relations(technicalReports, ({ one, many }) => ({
+  project: one(projects, { fields: [technicalReports.projectId], references: [projects.id] }),
+  inspection: one(siteInspections, { fields: [technicalReports.inspectionId], references: [siteInspections.id] }),
+  validatedBy: one(users, { fields: [technicalReports.validatedById], references: [users.id] }),
+  items: many(technicalBomItems),
+  validations: many(technicalValidations),
+}));
+export const technicalBomItemsRelations = relations(technicalBomItems, ({ one }) => ({ report: one(technicalReports, { fields: [technicalBomItems.reportId], references: [technicalReports.id] }) }));
+export const technicalValidationsRelations = relations(technicalValidations, ({ one }) => ({ report: one(technicalReports, { fields: [technicalValidations.reportId], references: [technicalReports.id] }) }));
 export const projectsRelations = relations(projects, ({ one, many }) => ({
   client: one(clients, { fields: [projects.clientId], references: [clients.id] }),
   lead: one(leads, { fields: [projects.leadId], references: [leads.id] }),

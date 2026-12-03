@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { systemSettings } from "@/db/schema";
 import type { ModelTier } from "./constants";
 import { DEFAULT_INSPECTION_SETTINGS, type InspectionSettings } from "./inspections/calc";
+import { DEFAULT_TECHNICAL_SETTINGS, type TechnicalSettings } from "./technical/calc";
 
 export type ApprovalMode = "ALWAYS" | "FIRST_CONTACT" | "NEVER";
 
@@ -66,6 +67,8 @@ export interface SettingsShape {
   };
   /** Site inspection calculation constants (Phase 3). */
   inspection: InspectionSettings;
+  /** Technical design standard sizes and analysis options (Phase 4). */
+  technical: TechnicalSettings;
 }
 
 export const DEFAULT_SETTINGS: SettingsShape = {
@@ -98,6 +101,7 @@ export const DEFAULT_SETTINGS: SettingsShape = {
       campaign_content: "STANDARD",
       qualification: "ADVANCED",
       technical_proposal: "ADVANCED",
+      technical_analysis: "ADVANCED",
       negotiation: "ADVANCED",
       ceo_briefing: "STANDARD",
       project_planning: "STANDARD",
@@ -127,6 +131,7 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   followups: { intervalsDays: [3, 5, 7], maxAttempts: 3, proposalReminderDays: [3, 7], defaultChannel: "EMAIL" },
   sales: { proposalSendRequiresApproval: true, notifyOnStrongInterest: true, strongInterestScore: 70, staleLeadDays: 7 },
   inspection: DEFAULT_INSPECTION_SETTINGS,
+  technical: DEFAULT_TECHNICAL_SETTINGS,
 };
 
 type Key = keyof SettingsShape;

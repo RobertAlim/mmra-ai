@@ -24,6 +24,8 @@ export interface AiCall {
   agentTier?: string;
   tier?: ModelTier;
   maxTokens?: number;
+  /** Images for vision-capable models (short-lived URLs). Attached to the final user message. */
+  images?: { url: string; detail?: "low" | "high" | "auto" }[];
   refs?: { leadId?: string | null; campaignId?: string | null; proposalId?: string | null; projectId?: string | null; taskId?: string | null };
 }
 
@@ -108,7 +110,13 @@ async function callAnthropic(model: string, call: AiCall, maxTokens: number) {
       model,
       max_tokens: maxTokens,
       system: call.system,
-      messages: [...(call.history ?? []), { role: "user", content: call.prompt }],
+      messages: [
+        ...(call.history ?? []),
+        {
+          role: "user",
+          content: call.images?.length ? [...call.images.map((i) => ({ type: "image", source: { type: "url", url: i.url } })), { type: "text", text: call.prompt }] : call.prompt,
+        },
+      ],
     }),
   });
   const data = (await res.json()) as {
@@ -130,7 +138,14 @@ async function callOpenAI(model: string, call: AiCall, maxTokens: number) {
     body: JSON.stringify({
       model,
       max_completion_tokens: maxTokens,
-      messages: [{ role: "system", content: call.system }, ...(call.history ?? []), { role: "user", content: call.prompt }],
+      messages: [
+        { role: "system", content: call.system },
+        ...(call.history ?? []),
+        {
+          role: "user",
+          content: call.images?.length ? [{ type: "text", text: call.prompt }, ...call.images.map((i) => ({ type: "image_url", image_url: { url: i.url, detail: i.detail ?? "auto" } }))] : call.prompt,
+        },
+      ],
     }),
   });
   const data = (await res.json()) as {
@@ -198,6 +213,7 @@ export async function generateJson<T extends z.ZodTypeAny>(call: AiCall, schema:
   if (!parsed.success) {
     result = await generateText({
       ...call,
+      images: undefined,
       system,
       history: [
         ...(call.history ?? []),

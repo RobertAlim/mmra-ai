@@ -47,7 +47,7 @@ export const NAV: NavGroup[] = [
     label: "Technical",
     icon: "cog",
     perm: ["technical.view"],
-    links: [{ href: "/technical", label: "Technical assessments", perm: ["technical.view"], phase: 4 }],
+    links: [{ href: "/technical", label: "Technical assessments", perm: ["technical.view"] }],
   },
   {
     key: "quotations",

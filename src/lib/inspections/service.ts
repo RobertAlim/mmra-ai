@@ -10,7 +10,7 @@
  * Saving uses optimistic concurrency: the browser sends the version it started from. If somebody else saved
  * in between, nothing is overwritten – the caller gets a conflict with the server copy and decides.
  */
-import { and, asc, count, desc, eq, getTableColumns, ilike, isNull, like, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, ilike, inArray, isNull, like, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { db } from "@/db";
 import {
@@ -25,7 +25,10 @@ import {
   powerAssessments,
   projects,
   siteInspections,
+  technicalReports,
 } from "@/db/schema";
+import { AGENT_KEYS } from "@/lib/agents/registry";
+import { enqueueTask, TASK_TYPES } from "@/lib/agents/tasks";
 import type { SessionUser } from "@/lib/auth";
 import { notify } from "@/lib/log";
 import { changeProjectStatus, logProjectActivity } from "@/lib/projects";
@@ -403,6 +406,10 @@ export async function submitInspection(user: InspectionUser, inspectionId: strin
   const project = await db.query.projects.findFirst({ where: eq(projects.id, insp.projectId) });
   await logProjectActivity(insp.projectId, "DOCUMENT", `Site inspection ${insp.code} submitted by ${user.name}.`, { type: "USER", id: user.id, label: user.name });
   await notify("IMPORTANT", `Inspection submitted: ${insp.code}`, `${project?.code ?? ""} – ${project?.name ?? ""}. Ready for technical review.`, `/inspections/${inspectionId}`, { roleKey: "TECHNICAL_SUPERVISOR" });
+  // Step 5: hand the submitted inspection to the Technical Agent (processed by the scheduler, or "Run analysis now").
+  if ((await getSetting("technical")).autoAnalyzeOnSubmit) {
+    await enqueueTask({ agentKey: AGENT_KEYS.SOLUTIONS_ENGINEER, type: TASK_TYPES.TECHNICAL_ANALYSIS, payload: { inspectionId }, projectId: insp.projectId, createdBy: "system", dedupeKey: `inspection:${inspectionId}`, priority: 3 });
+  }
   await audit({ actorType: "USER", actorId: user.id, actorLabel: user.name, action: "inspection.submit", entityType: "inspection", entityId: inspectionId, projectId: insp.projectId, detail: { version: row.version, warnings: check.warnings } });
   return row;
 }
@@ -413,6 +420,8 @@ export async function returnForRevision(user: InspectionUser, inspectionId: stri
   if (!RETURNABLE_STATUSES.includes(insp.status as InspectionStatus)) throw new InspectionError("Only submitted inspections can be returned for revision.");
   if (instructions.trim().length < 5) throw new InspectionError("Explain what must be revised.");
   const row = await setStatus(inspectionId, "RETURNED_FOR_REVISION", { returnedAt: new Date(), returnInstructions: instructions.trim() });
+  // Any technical report drafted from the returned version is retired.
+  await db.update(technicalReports).set({ status: "SUPERSEDED" }).where(and(eq(technicalReports.inspectionId, inspectionId), inArray(technicalReports.status, ["GENERATING", "FOR_VALIDATION", "FAILED"])));
   await addNote(inspectionId, "RETURN", instructions.trim(), user);
   await logProjectActivity(insp.projectId, "NOTE", `Site inspection ${insp.code} returned for revision: ${instructions.trim()}`, { type: "USER", id: user.id, label: user.name });
   if (insp.assignedTechnicianId) await notify("IMPORTANT", `Inspection returned: ${insp.code}`, instructions.trim(), `/inspections/${inspectionId}`, { userId: insp.assignedTechnicianId });

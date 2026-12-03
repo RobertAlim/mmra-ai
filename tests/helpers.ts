@@ -84,7 +84,9 @@ export function stubOpenAI(reply: (prompt: string) => string) {
     const url = String(input);
     if (!url.startsWith("https://api.openai.com")) return real(input as RequestInfo, init);
     const body = JSON.parse(String(init?.body));
-    const prompt: string = body.messages[body.messages.length - 1].content;
+    const last = body.messages[body.messages.length - 1].content;
+    // Vision calls send content parts; tests see the text parts plus one "[image]" marker per image.
+    const prompt: string = Array.isArray(last) ? last.map((p: { type: string; text?: string }) => (p.type === "text" ? p.text : "[image]")).join("\n") : last;
     return new Response(JSON.stringify({ choices: [{ message: { content: reply(prompt) } }], usage: { prompt_tokens: 1000, completion_tokens: 200 } }), {
       status: 200,
       headers: { "content-type": "application/json" },

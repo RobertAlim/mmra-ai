@@ -85,7 +85,7 @@ erDiagram
 
 Tables added in later phases (already designed, not yet migrated):
 - **Phase 3 (built)** `site_inspections`, `inspection_areas` (dimensions live on the area), `inspection_drawings`, `camera_locations`, `cable_measurements`, `inspection_equipment`, `power_assessments`, `inspection_attachments`, `inspection_notes`, `inspection_submissions` (conflicts are handled by row versioning + notes instead of a `sync_conflicts` table)
-- **Phase 4** `technical_reports`, `technical_recommendations`, `technical_bom`, `technical_bom_items`, `technical_validations`
+- **Phase 4 (built)** `technical_reports` (calculations, AI draft and recommendations stored as validated JSON), `technical_bom_items`, `technical_validations`; work queued in the existing `agent_tasks`
 - **Phase 5** `item_categories`, `items`, `suppliers`, `supplier_prices`, `item_price_history` (replace `products`/`pricing_rules`)
 - **Phases 6–7** `quotations`, `quotation_items`, `quotation_approvals`, `proposals`, `proposal_items`, `proposal_approvals` (today's `proposals` table is renamed/split into quotations)
 
@@ -143,7 +143,7 @@ these tables end-to-end; Phase 1 creates them.
 | 1 Foundation | Next.js 16, PostgreSQL/Neon + migrations, secure auth, 6 roles with RBAC, layout & dashboard redesign, core schema, audit log, test suite; Brevo email, R2 storage path | **Done** |
 | 2 CRM & projects | Clients & contacts (primary contact, history, archive/restore), structured client requirements with missing-info detection, Sales Agent requirement intake → Coordinator handoff, lead→project carry-over, project filters/board, assignment notifications, archive/restore for clients, contacts, projects, leads | **Done** |
 | 3 Site inspection | Mobile inspection editor (areas, floor-plan sketching, photo annotation, cable measurements with per-camera/area/building/type totals and roll-based purchase quantities, equipment, storage and power calculators with shown formulas), R2 direct uploads incl. voice notes, offline autosave + upload queue + conflict resolution, submit / return-for-revision, printable report | **Done** |
-| 4 Technical Agent | Inspection analysis (vision), storage/bandwidth/PoE/power calculators, reports, BOM, supervisor validation | Planned |
+| 4 Technical Agent | Durable agent task queue; Technical Agent analysis of the submitted inspection snapshot (text + photos) with output checked against the inspection; deterministic design calculators (cameras, recorder channels, storage + HDD/RAID options, switch ports, PoE budget, long copper runs, UPS); technical BOM without prices, labelled by source; supervisor design inputs & BOM editing; checklist validation; return / re-run | **Done** |
 | 5 Pricing & suppliers | Spreadsheet-style items, suppliers, supplier prices, comparison, price history, snapshots | Planned |
 | 6 Quotation Agent | BOM → prices → markup → quotation, missing-price flags, discount escalation, owner approval | Planned |
 | 7 Proposal Agent | Proposal templates, PDF generation, archive, final approval | Planned |
@@ -214,6 +214,16 @@ arithmetic, pricing, quantities, validation or status changes.
 - **Files.** Stored under `assets/{dev|prod}/mmra/cctv/projects/<project code>/inspections/<inspection code>/{photos|videos|documents|voice-notes}/`. Downloads go through a permission-checked redirect to a 5-minute signed URL; removal is a soft delete (object kept for audit).
 - **Project link.** Starting an inspection moves a project in *Planning* to *Site Inspection*. The dashboard KPI now counts inspection records that are not yet validated.
 - Migration `0002_phase3_site_inspections` only adds tables – safe on existing data.
+
+## 7c. Phase 4 notes – technical assessment
+
+- **Trigger.** Submitting an inspection queues a `TECHNICAL_ANALYSIS` task in `agent_tasks` (setting “queue automatically”, on by default). The scheduler tick (worker or `/api/cron`) processes queued tasks first – even without an AI key – with retries and exponential backoff; stale locks are recovered after 15 minutes. Supervisors can also “Run analysis now”.
+- **Input.** The analysis always uses the immutable submission snapshot, so later edits never change a report silently. Inspection: Submitted → AI analysis → For technical validation → Validated. Project moves to Technical Design.
+- **Calculations (code, not AI)** – `src/lib/technical/calc.ts`: design camera count (with mismatch warnings), recorder channels (+ expansion % when the client wants an expandable system) rounded to standard sizes, storage with overhead and HDD options per RAID level, switch ports and PoE budget (needs the camera datasheet wattage), copper runs over the limit, work at height, outdoor housings, UPS/battery. Standard sizes are in Settings → Technical design.
+- **AI draft.** The Technical Agent receives the snapshot, the calculations and up to N photos (short-lived R2 links). It returns findings per area, camera recommendations, photo observations, risks, missing information and BOM suggestions *only* for non-calculated categories (mounts, junction boxes, racks, accessories), each with a basis. Findings for unknown areas, observations for photos that were not sent and suggestions in calculated categories are discarded and listed. If AI is not configured, inactive or fails, the report is produced from calculations only and says so.
+- **BOM.** Quantities and specifications only. Each line shows its source: technician data, calculated, AI suggestion – verify, or supervisor; edited lines are flagged and survive recalculation. Optimistic versioning prevents two reviewers overwriting each other.
+- **Validation.** Requires `technical.validate` and a completed six-item checklist. It freezes a BOM snapshot in `technical_validations`, sets the inspection to Validated, notifies the owner/admin that the project is ready for quotation, and sends a handoff message to the Quotation Agent (Phase 6). Return-to-technician supersedes the draft and reopens the inspection; re-run creates a new revision.
+- Migration `0003_phase4_technical_assessment` only adds tables.
 
 ## 8. Changes to rules from the first implementation (please confirm)
 

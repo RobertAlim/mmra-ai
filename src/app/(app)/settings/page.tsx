@@ -1,4 +1,5 @@
 import { saveInspectionSettingsAction } from "@/app/actions/inspections";
+import { saveTechnicalSettingsAction } from "@/app/actions/technical";
 import { saveAiAction, saveCommsAction, saveCompanyAction, savePricingAction } from "@/app/actions/settings";
 import { SubmitButton } from "@/components/SubmitButton";
 import { Field, Flash, PageHeader, Tabs } from "@/components/ui";
@@ -11,8 +12,8 @@ import { enforceRoute } from "@/lib/auth";
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   await enforceRoute();
   const sp = await searchParams;
-  const tab = ["ai", "pricing", "comms", "inspection"].includes(sp.tab) ? sp.tab : "company";
-  const [company, ai, pricing, comms, followups, sales, inspection] = await Promise.all([
+  const tab = ["ai", "pricing", "comms", "inspection", "technical"].includes(sp.tab) ? sp.tab : "company";
+  const [company, ai, pricing, comms, followups, sales, inspection, technical] = await Promise.all([
     getSetting("company"),
     getSetting("ai"),
     getSetting("pricing"),
@@ -20,6 +21,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     getSetting("followups"),
     getSetting("sales"),
     getSetting("inspection"),
+    getSetting("technical"),
   ]);
   const status = transportStatus();
   let storagePathLabel: string;
@@ -42,6 +44,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           { key: "pricing", label: "Pricing", href: "/settings?tab=pricing" },
           { key: "comms", label: "Communications & follow-ups", href: "/settings?tab=comms" },
           { key: "inspection", label: "Inspections", href: "/settings?tab=inspection" },
+          { key: "technical", label: "Technical design", href: "/settings?tab=technical" },
         ]}
       />
 
@@ -146,6 +149,28 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <Field label="Default sketch scale (px per metre)"><input name="pxPerMeter" type="number" step="1" defaultValue={inspection.pxPerMeter} /></Field>
           </div>
           <SubmitButton>Save inspection settings</SubmitButton>
+        </form>
+      )}
+
+      {tab === "technical" && (
+        <form action={saveTechnicalSettingsAction} className="card">
+          <p className="small muted">Standard sizes the technical calculator rounds up to, and Technical Agent options. Lists are comma-separated.</p>
+          <div className="grid g3">
+            <Field label="Recorder channel sizes"><input name="nvrChannelSizes" defaultValue={technical.nvrChannelSizes.join(", ")} /></Field>
+            <Field label="Switch port sizes"><input name="switchPortSizes" defaultValue={technical.switchPortSizes.join(", ")} /></Field>
+            <Field label="Hard-drive sizes (TB)"><input name="hddSizesTB" defaultValue={technical.hddSizesTB.join(", ")} /></Field>
+            <Field label="Storage overhead %"><input name="storageOverheadPct" type="number" step="0.1" defaultValue={technical.storageOverheadPct} /></Field>
+            <Field label="Expansion spare channels %"><input name="expansionPct" type="number" step="1" defaultValue={technical.expansionPct} /></Field>
+            <Field label="Max copper run (m)"><input name="maxCopperRunM" type="number" step="1" defaultValue={technical.maxCopperRunM} /></Field>
+            <Field label="PoE headroom %"><input name="poeHeadroomPct" type="number" step="1" defaultValue={technical.poeHeadroomPct} /></Field>
+            <Field label="Work-at-height flag above (m)"><input name="workAtHeightM" type="number" step="0.1" defaultValue={technical.workAtHeightM} /></Field>
+            <Field label="Photos sent to the AI (max)"><input name="maxPhotosForAi" type="number" min={0} max={20} defaultValue={technical.maxPhotosForAi} /></Field>
+            <Field label="Photo detail" hint="High costs more tokens">
+              <select name="photoDetail" defaultValue={technical.photoDetail}><option value="low">Low</option><option value="auto">Auto</option><option value="high">High</option></select>
+            </Field>
+          </div>
+          <label className="check"><input type="checkbox" name="autoAnalyzeOnSubmit" defaultChecked={technical.autoAnalyzeOnSubmit} /> Queue a Technical Agent analysis automatically when an inspection is submitted</label>
+          <SubmitButton>Save technical settings</SubmitButton>
         </form>
       )}
 

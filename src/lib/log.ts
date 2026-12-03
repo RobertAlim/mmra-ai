@@ -12,8 +12,10 @@ export async function logExecution(input: {
   entityType?: string;
   entityId?: string;
   durationMs?: number;
+  taskId?: string | null;
 }) {
   await db.insert(agentExecutions).values({
+    taskId: input.taskId ?? null,
     agentKey: input.agentKey ?? null,
     action: input.action,
     status: input.status,

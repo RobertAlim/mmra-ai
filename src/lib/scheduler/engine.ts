@@ -9,6 +9,8 @@ import { and, eq, lte } from "drizzle-orm";
 import { db } from "@/db";
 import { aiAgents, systemSettings, type AiAgent } from "@/db/schema";
 import { AGENT_KEYS, withinWorkingHours } from "@/lib/agents/registry";
+import { processTaskQueue } from "@/lib/agents/tasks";
+import "@/lib/technical/service"; // registers the TECHNICAL_ANALYSIS task handler
 import { AiBudgetExceededError, AiNotConfiguredError, aiConfigured } from "@/lib/ai/provider";
 import { runProjectPlanning } from "@/lib/cctv/projects";
 import { runCeoBriefing } from "@/lib/ceo";
@@ -88,6 +90,13 @@ export async function tick() {
   if (!(await acquireLease())) return { skipped: "another tick is running" };
   const summary: Record<string, string> = {};
   try {
+    // Queued agent work (e.g. technical analyses) runs even without AI: deterministic parts still complete.
+    try {
+      const done = await processTaskQueue(3);
+      if (done.length) summary.tasks = done.map((d) => `${d.status.toLowerCase()}: ${d.detail}`).join(" | ");
+    } catch (e) {
+      summary.tasks = `error: ${errorMessage(e)}`;
+    }
     if (!aiConfigured()) {
       summary.ai = "AI provider not configured – agents idle";
       return summary;

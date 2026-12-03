@@ -22,6 +22,13 @@
       "when": 1796275875483,
       "tag": "0002_phase3_site_inspections",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796279078493,
+      "tag": "0003_phase4_technical_assessment",
+      "breakpoints": true
     }
   ]
 }
