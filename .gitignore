@@ -1,0 +1,9 @@
+node_modules
+.next
+.env
+.env.local
+data/pglite
+data/*.db
+*.tsbuildinfo
+next-env.d.ts
+.vercel

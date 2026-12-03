@@ -1,0 +1,206 @@
+# MMRA IT Solutions – AI CCTV Operations Platform
+## Architecture & delivery plan (Phase 1 baseline)
+
+This document covers the architecture, entity relationships, agent design, phase plan,
+external services and AI cost model. It is updated at the end of every phase.
+
+---
+
+## 1. Application architecture
+
+```
+Browser (desktop / tablet / phone)
+   │  HTTPS · httpOnly session cookie · no API keys ever reach the browser
+   ▼
+Next.js 16 (App Router) on Vercel ── proxy.ts: security headers, passes the path to the layout guard
+   ├─ src/app/(app)/…        Server Components (UI)  → page guard enforceRoute() → lib/*
+   ├─ src/app/actions/*      Server Actions (forms)  → requirePermission() → lib/*
+   ├─ src/app/api/*          Webhooks, website chat, /api/cron (Vercel Cron)
+   └─ src/components/ui      shadcn/ui components (Tailwind CSS v4)
+   ▼
+Business logic – src/lib (no UI code)
+   ├─ auth.ts, rbac.ts, security.ts   sessions, roles/permissions, rate limits, audit log
+   ├─ projects.ts                     project records + 12-step workflow state
+   ├─ approvals.ts, approval-actions  approval dashboard + owner checkpoints
+   ├─ ai/provider.ts                  the only path to AI: model per agent/tier, retries,
+   │                                  concurrency limit, token & cost logging, budget guard
+   ├─ agents/registry.ts              agent definitions, permissions, schedules
+   ├─ scheduler/engine.ts             background runner (agent schedules, analysis)
+   ├─ cctv/pricing.ts                 deterministic pricing engine (no AI arithmetic)
+   ├─ sales/*, comms/*                CRM, communications, follow-ups, quotations, deals
+   ▼
+PostgreSQL on Neon (Drizzle ORM, SQL migrations in /drizzle)
+Cloudflare R2 – lib/storage/r2.ts – all objects under assets/{dev|prod}/mmra/cctv (R2_ENV), private bucket,
+   presigned upload/download URLs; Phase 3 stores inspection photos, videos, PDFs, voice notes (metadata in PostgreSQL)
+Brevo transactional email API (EMAIL_DRIVER=brevo; SMTP driver kept as fallback)
+OpenAI API (default) / Anthropic (optional) – server-side only
+```
+
+**Key decisions**
+
+| # | Decision | Why |
+|---|---|---|
+| ADR-1 | PostgreSQL (Neon) via `node-postgres` pool; embedded **PGlite** for local dev and tests (`DATABASE_URL=pglite://…`) | Same SQL and migrations everywhere; tests run against real PostgreSQL with no server to install |
+| ADR-2 | DB-backed sessions (random token, only SHA-256 stored) instead of stateless JWT | Instant revocation on deactivation or password change; auditable sign-ins |
+| ADR-3 | Roles and permissions stored in DB, defined in code (`lib/rbac.ts`) and synchronized by `npm run setup` | Single source of truth, reviewable in code review |
+| ADR-4 | Authorization enforced three times: layout guard, page guard (`enforceRoute`), action guard (`requirePermission`) | Next.js renders pages in parallel with layouts, so a layout-only check could still load data |
+| ADR-5 | All arithmetic, prices, quantities, status transitions done in code; AI only for language and analysis | Spec §11; prevents invented prices or measurements |
+| ADR-6 | Background work = Vercel Cron → `/api/cron` every minute + DB lease to prevent overlap; `agent_tasks` queue table for retries | Serverless-friendly; no extra infrastructure |
+| ADR-7 | JSON stored as `text`, validated with zod in the service layer | Keeps the migrated Sales module unchanged; may move to `jsonb` per table when queried |
+
+---
+
+## 2. Entity relationships (Phase 1 + carried-over Sales module)
+
+```mermaid
+erDiagram
+  users ||--o{ user_roles : has
+  roles ||--o{ user_roles : grants
+  roles ||--o{ role_permissions : includes
+  permissions ||--o{ role_permissions : in
+  users ||--o{ sessions : signs_in
+  clients ||--o{ client_contacts : has
+  clients ||--o{ leads : generates
+  clients ||--o{ projects : owns
+  leads ||--o| projects : becomes
+  projects ||--o{ project_activities : history
+  projects ||--o{ tasks : has
+  projects ||--o{ approvals : needs
+  leads ||--o{ messages : conversation
+  leads ||--o{ follow_ups : schedule
+  leads ||--o{ proposals : quoted
+  proposals ||--o{ proposal_items : "immutable price lines"
+  proposals ||--o| project_handoffs : approved_into
+  project_handoffs ||--o| projects : authorizes
+  users ||--o{ projects : "assigned technician / sales"
+  ai_agents ||--o{ agent_tasks : queue
+  agent_tasks ||--o{ agent_executions : runs
+  agent_tasks ||--o{ agent_messages : handoffs
+  agent_executions }o--|| ai_agents : by
+  agent_usage_logs }o--o| projects : cost_of
+  audit_logs }o--o| projects : about
+```
+
+Tables added in later phases (already designed, not yet migrated):
+- **Phase 3** `site_inspections`, `inspection_areas`, `area_measurements`, `inspection_drawings`, `camera_locations`, `cable_measurements`, `inspection_equipment`, `power_assessments`, `inspection_attachments`, `inspection_notes`, `sync_conflicts`
+- **Phase 4** `technical_reports`, `technical_recommendations`, `technical_bom`, `technical_bom_items`, `technical_validations`
+- **Phase 5** `item_categories`, `items`, `suppliers`, `supplier_prices`, `item_price_history` (replace `products`/`pricing_rules`)
+- **Phases 6–7** `quotations`, `quotation_items`, `quotation_approvals`, `proposals`, `proposal_items`, `proposal_approvals` (today's `proposals` table is renamed/split into quotations)
+
+Conventions: UUID keys; `created_at`/`updated_at` timestamptz; `deleted_at` soft delete on business records;
+`numeric(14,2)` money; foreign keys with explicit `ON DELETE`; indexes on status, foreign keys and time columns.
+
+---
+
+## 3. Agent architecture & communication flow
+
+| Agent | Key | Model tier (default) | Inputs → Outputs | Permission boundary |
+|---|---|---|---|---|
+| Coordinator / Orchestrator (AI CEO) | `executive.ceo` | Standard | Owner instructions, workflow state → task assignments, missing-info requests, daily briefing | Cannot approve, price or send official documents |
+| Sales (client requirements) | `sales.lead_qualification` | Advanced | Conversations, lead data → structured requirements, missing-info list, qualification | CRM updates only; outbound messages pass the policy engine |
+| Technical | `cctv.solutions_engineer` | Advanced | Inspection data, photos, plans → design, BOM draft, risks (labelled verified / drawing / AI estimate / assumption) | Cannot validate its own output; supervisor validation required |
+| Quotation | `cctv.quotation` | Economy | Validated BOM + price DB → cost breakdown (computed by code), flagged missing prices | No price invention; discounts escalate to the owner |
+| Proposal | `sales.proposal` | Advanced | Approved quotation + validated design → proposal draft | Cannot change price, scope or commitments; release needs owner approval |
+| Sales & Marketing dept. | `sales.*` | Mixed | Leads, campaigns, follow-ups | Existing module – unchanged rules |
+
+```mermaid
+sequenceDiagram
+  participant O as Owner
+  participant C as Coordinator
+  participant S as Sales Agent
+  participant T as Technician (human)
+  participant TA as Technical Agent
+  participant TS as Tech Supervisor (human)
+  participant Q as Quotation Agent
+  participant P as Proposal Agent
+  S->>C: structured requirements (+ missing info)
+  C->>C: create project (Step 2), assign technician
+  T->>C: inspection submitted (Phase 3)
+  C->>TA: HANDOFF analyse inspection (agent_messages)
+  TA-->>C: design + BOM draft, or REQUEST_INFO to technician
+  C->>TS: validation task
+  TS-->>C: validated BOM
+  C->>Q: HANDOFF price validated BOM
+  Q-->>O: approval: quotation release (amount, supporting docs)
+  O-->>C: approve / reject / revise
+  C->>P: HANDOFF draft proposal
+  P-->>O: approval: proposal release
+  O-->>C: approve → client communication allowed
+```
+
+Handoffs are stored in `agent_messages`; queued work in `agent_tasks` (status, attempts, `run_after`);
+each run in `agent_executions`; tokens and cost in `agent_usage_logs`. Phase 8 wires the Coordinator to
+these tables end-to-end; Phase 1 creates them.
+
+---
+
+## 4. Development phases
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1 Foundation | Next.js 16, PostgreSQL/Neon + migrations, secure auth, 6 roles with RBAC, layout & dashboard redesign, core schema, audit log, test suite | **Done – this delivery** |
+| 2 CRM & projects | Clients module, contacts, lead→project conversion UX, project activity & assignment screens, soft-delete flows | Next (basic project pages exist) |
+| 3 Site inspection | Mobile forms, areas, 2D drawing, image annotation, cable measurement, equipment/storage/power, R2 uploads, offline sync, submission statuses | Planned |
+| 4 Technical Agent | Inspection analysis (vision), storage/bandwidth/PoE/power calculators, reports, BOM, supervisor validation | Planned |
+| 5 Pricing & suppliers | Spreadsheet-style items, suppliers, supplier prices, comparison, price history, snapshots | Planned |
+| 6 Quotation Agent | BOM → prices → markup → quotation, missing-price flags, discount escalation, owner approval | Planned |
+| 7 Proposal Agent | Proposal templates, PDF generation, archive, final approval | Planned |
+| 8 Multi-agent integration | Coordinator orchestration over agent_tasks/agent_messages, monitoring, notifications | Planned |
+| 9 Testing & deployment | Authorization, offline-sync, mobile and production deployment tests | Planned |
+
+---
+
+## 5. External services
+
+| Service | Used for | Needed from you |
+|---|---|---|
+| Neon PostgreSQL | Database | Project + pooled connection string → `DATABASE_URL` |
+| Vercel | Hosting + Cron | Project; env vars. Per-minute cron needs a paid plan – on Hobby use an external scheduler hitting `/api/cron` with `CRON_SECRET` |
+| OpenAI API | AI agents | API key from platform.openai.com (a ChatGPT subscription is not API access) |
+| Cloudflare R2 | Inspection files, documents (path `assets/{dev\|prod}/mmra/cctv`) | Account ID, access keys, bucket, `R2_ENV` |
+| Brevo | All outgoing email (quotations, follow-ups, notifications) | `BREVO_API_KEY`; verified sender `EMAIL_FROM` |
+| Twilio or Semaphore / Meta app | SMS and Messenger (existing module) | Optional credentials |
+
+---
+
+## 6. AI operating cost model
+
+Costs depend on your provider's current per-token prices, which change. Enter them in
+**AI Agents → AI usage & costs**; every call is then priced and logged per agent, lead, campaign and project.
+Estimate:
+
+`monthly cost = Σ over tiers ( input_tokens / 1,000,000 × input_price + output_tokens / 1,000,000 × output_price )`
+
+Assumed workload (edit to your volumes): 60 leads, 400 inbound messages, 120 follow-ups,
+40 qualification runs, 15 inspections analysed, 10 quotations, 8 proposals, 30 daily briefings per month.
+
+| Operation | Tier | Tokens in / out per run | Runs / month | Tokens in / out per month |
+|---|---|---|---|---|
+| Response analysis | Economy | 1,500 / 200 | 400 | 600k / 80k |
+| Routine replies + follow-ups | Economy | 2,500 / 300 | 320 | 800k / 96k |
+| Marketing summaries | Economy | 3,000 / 500 | 30 | 90k / 15k |
+| Lead research | Standard | 3,500 / 500 | 60 | 210k / 30k |
+| Introductions | Standard | 2,500 / 350 | 60 | 150k / 21k |
+| Coordinator briefing | Standard | 3,000 / 600 | 30 | 90k / 18k |
+| Qualification | Advanced | 4,000 / 900 | 40 | 160k / 36k |
+| Inspection analysis incl. images (P4) | Advanced | 15,000 / 2,500 | 15 | 225k / 38k |
+| Technical design (P4) | Advanced | 6,000 / 1,500 | 15 | 90k / 23k |
+| Proposal drafting (P7) | Advanced | 8,000 / 3,000 | 8 | 64k / 24k |
+| **Totals** | Economy ≈ 1.49M / 0.19M · Standard ≈ 0.45M / 0.07M · Advanced ≈ 0.54M / 0.12M | | | |
+
+Cost controls built in: tier per purpose, per-agent model override, monthly budget guard (agents stop
+calling AI when reached), cached research, re-qualification only after new customer messages, no AI for
+arithmetic, pricing, quantities, validation or status changes.
+
+---
+
+## 7. Changes to rules from the first implementation (please confirm)
+
+| Area | Before | Now | Reason |
+|---|---|---|---|
+| Supplier prices | Admin entered, owner approved each price | Only the owner edits prices; a saved price applies to new quotations immediately; issued quotations keep their snapshot | Spec §5A: no extra approval when the owner updates prices |
+| Quotation sending | Owner **or admin** could approve | **Owner only** | Spec §3D: owner approves the final quotation |
+| Project record | Created only by AUTHORIZE PROJECT | Created at Step 2 (from a lead or directly). AUTHORIZE PROJECT now **activates** it (status In Progress); execution still impossible without it | Spec §6 Step 2 + existing activation rule kept |
+| Roles | OWNER / ADMIN / STAFF | OWNER, ADMIN, TECHNICAL_SUPERVISOR, TECHNICIAN, SALES, AGENT_SERVICE (users can hold several) | Spec §9 |
+| Database | SQLite file | PostgreSQL (Neon); no data migration needed (no data had been entered) | Spec §1 |
+| AI default | Anthropic | OpenAI (Anthropic still selectable) | Spec §1 |

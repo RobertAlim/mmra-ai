@@ -1,0 +1,795 @@
+/**
+ * MMRA IT Solutions – AI CCTV Operations Platform
+ * PostgreSQL schema (Neon) – Drizzle ORM.
+ *
+ * Phase 1 groups
+ *   USER MANAGEMENT   users, roles, permissions, role_permissions, user_roles, sessions, rate_limits
+ *   CRM & PROJECTS    clients, client_contacts, leads, lead_activities, projects, project_activities
+ *   SYSTEM CONTROL    approvals, notifications, audit_logs, system_settings, reports, tasks
+ *   AI AGENTS         ai_agents, agent_tasks, agent_executions, agent_messages, agent_usage_logs,
+ *                     model_prices, research_cache
+ * Carried over from the Sales & Marketing module (refactored in later phases)
+ *   messages, opt_outs, follow_ups, campaigns, knowledge_entries,
+ *   products + pricing_rules       → replaced by items / suppliers / supplier_prices in Phase 5
+ *   proposals + proposal_items     → split into quotations / proposals in Phases 6–7
+ *   project_handoffs
+ *
+ * Conventions: UUID primary keys, timestamptz created_at / updated_at, soft delete (deleted_at)
+ * on business records, numeric(14,2) for money (mapped to JS numbers), JSON stored as text
+ * and validated in the service layer. Allowed enum values live in src/lib/constants.ts.
+ */
+import { relations } from "drizzle-orm";
+import {
+  boolean,
+  doublePrecision,
+  index,
+  integer,
+  numeric,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () =>
+  timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date());
+const deletedAt = () => timestamp("deleted_at", { withTimezone: true });
+const ts = (name: string) => timestamp(name, { withTimezone: true });
+const money = (name: string) => numeric(name, { precision: 14, scale: 2, mode: "number" });
+const qty = (name: string) => numeric(name, { precision: 14, scale: 3, mode: "number" });
+const pctCol = (name: string) => numeric(name, { precision: 7, scale: 2, mode: "number" });
+
+// ───────────────────────────── USER MANAGEMENT ─────────────────────────────
+
+export const users = pgTable("users", {
+  id: id(),
+  email: text("email").notNull().unique(),
+  name: text("name").notNull(),
+  phone: text("phone").notNull().default(""),
+  passwordHash: text("password_hash").notNull(),
+  active: boolean("active").notNull().default(true),
+  lastLoginAt: ts("last_login_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  deletedAt: deletedAt(),
+});
+
+export const roles = pgTable("roles", {
+  id: id(),
+  key: text("key").notNull().unique(), // OWNER | ADMIN | TECHNICAL_SUPERVISOR | TECHNICIAN | SALES | AGENT_SERVICE
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  rank: integer("rank").notNull().default(0), // higher = more authority (used for display only)
+  isSystem: boolean("is_system").notNull().default(true),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const permissions = pgTable("permissions", {
+  id: id(),
+  key: text("key").notNull().unique(), // e.g. "pricing.view"
+  description: text("description").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+export const rolePermissions = pgTable(
+  "role_permissions",
+  {
+    roleId: uuid("role_id").notNull().references(() => roles.id, { onDelete: "cascade" }),
+    permissionId: uuid("permission_id").notNull().references(() => permissions.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.roleId, t.permissionId] })],
+);
+
+export const userRoles = pgTable(
+  "user_roles",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    roleId: uuid("role_id").notNull().references(() => roles.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.roleId] })],
+);
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    ip: text("ip").notNull().default(""),
+    userAgent: text("user_agent").notNull().default(""),
+    expiresAt: ts("expires_at").notNull(),
+    lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+    revokedAt: ts("revoked_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+/** Fixed-window rate limiter usable from serverless functions. */
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull().default(0),
+  windowStart: ts("window_start").notNull().defaultNow(),
+});
+
+// ───────────────────────────── SYSTEM CONTROL ─────────────────────────────
+
+export const systemSettings = pgTable("system_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(), // JSON
+  updatedAt: updatedAt(),
+});
+
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: id(),
+    level: text("level").notNull().default("INFO"), // INFO | IMPORTANT | URGENT
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    link: text("link"),
+    /** Optional targeting – null means everyone with access. */
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    roleKey: text("role_key"),
+    readAt: ts("read_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("notifications_read_idx").on(t.readAt), index("notifications_created_idx").on(t.createdAt)],
+);
+
+export const auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: id(),
+    actorType: text("actor_type").notNull(), // USER | AGENT | SYSTEM | PUBLIC
+    actorId: text("actor_id"), // user id, agent key, or null
+    actorLabel: text("actor_label").notNull().default(""),
+    action: text("action").notNull(),
+    entityType: text("entity_type"),
+    entityId: text("entity_id"),
+    projectId: uuid("project_id"),
+    detail: text("detail").notNull().default(""), // JSON or text
+    ip: text("ip").notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("audit_created_idx").on(t.createdAt),
+    index("audit_entity_idx").on(t.entityType, t.entityId),
+    index("audit_project_idx").on(t.projectId),
+  ],
+);
+
+export const reports = pgTable(
+  "reports",
+  {
+    id: id(),
+    kind: text("kind").notNull(), // CEO_BRIEFING | SALES_SUMMARY | PROSPECTING_PLAN
+    title: text("title").notNull(),
+    content: text("content").notNull(),
+    agentKey: text("agent_key"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("reports_kind_idx").on(t.kind, t.createdAt)],
+);
+
+// ───────────────────────────── AI AGENTS ─────────────────────────────
+
+export const aiAgents = pgTable("ai_agents", {
+  id: id(),
+  key: text("key").notNull().unique(),
+  name: text("name").notNull(),
+  department: text("department").notNull(), // CORE | EXECUTIVE | CCTV | CCTV_PROJECT | SALES
+  role: text("role").notNull(),
+  instructions: text("instructions").notNull(),
+  permissions: text("permissions").notNull().default("[]"),
+  tools: text("tools").notNull().default("[]"),
+  modelTier: text("model_tier").notNull().default("STANDARD"), // ECONOMY | STANDARD | ADVANCED
+  /** Optional per-agent model override (e.g. "gpt-4.1-mini"); null = use the tier mapping. */
+  model: text("model"),
+  supervisorKey: text("supervisor_key"),
+  active: boolean("active").notNull().default(true),
+  scheduleEnabled: boolean("schedule_enabled").notNull().default(false),
+  runEveryMinutes: integer("run_every_minutes").notNull().default(60),
+  workingDays: text("working_days").notNull().default("[1,2,3,4,5,6]"),
+  workStart: text("work_start").notNull().default("08:00"),
+  workEnd: text("work_end").notNull().default("18:00"),
+  batchSize: integer("batch_size").notNull().default(10),
+  maxRetries: integer("max_retries").notNull().default(2),
+  lastRunAt: ts("last_run_at"),
+  lastStatus: text("last_status"),
+  nextRunAt: ts("next_run_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** Background job queue – lengthy or retryable agent work. */
+export const agentTasks = pgTable(
+  "agent_tasks",
+  {
+    id: id(),
+    agentKey: text("agent_key").notNull(),
+    type: text("type").notNull(),
+    status: text("status").notNull().default("QUEUED"), // QUEUED | RUNNING | SUCCEEDED | FAILED | CANCELLED | WAITING_HUMAN
+    priority: integer("priority").notNull().default(5),
+    payload: text("payload").notNull().default("{}"),
+    result: text("result"),
+    error: text("error"),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(3),
+    runAfter: ts("run_after").notNull().defaultNow(),
+    lockedAt: ts("locked_at"),
+    projectId: uuid("project_id"),
+    leadId: uuid("lead_id"),
+    parentTaskId: uuid("parent_task_id"),
+    createdBy: text("created_by").notNull().default("system"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    completedAt: ts("completed_at"),
+  },
+  (t) => [index("agent_tasks_queue_idx").on(t.status, t.runAfter, t.priority), index("agent_tasks_project_idx").on(t.projectId)],
+);
+
+/** One row per agent run / automated action (the execution log). */
+export const agentExecutions = pgTable(
+  "agent_executions",
+  {
+    id: id(),
+    agentKey: text("agent_key"),
+    taskId: uuid("task_id"),
+    action: text("action").notNull(),
+    status: text("status").notNull(), // SUCCESS | FAILED | SKIPPED | BLOCKED
+    detail: text("detail").notNull().default(""),
+    entityType: text("entity_type"),
+    entityId: text("entity_id"),
+    durationMs: integer("duration_ms"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("agent_exec_created_idx").on(t.createdAt),
+    index("agent_exec_entity_idx").on(t.entityType, t.entityId),
+    index("agent_exec_agent_idx").on(t.agentKey, t.createdAt),
+  ],
+);
+
+/** Structured handoffs between agents (Coordinator ⇄ specialists). */
+export const agentMessages = pgTable(
+  "agent_messages",
+  {
+    id: id(),
+    fromAgentKey: text("from_agent_key").notNull(),
+    toAgentKey: text("to_agent_key").notNull(),
+    taskId: uuid("task_id"),
+    projectId: uuid("project_id"),
+    kind: text("kind").notNull().default("HANDOFF"), // HANDOFF | REQUEST_INFO | RESULT | ESCALATION
+    content: text("content").notNull(), // JSON
+    createdAt: createdAt(),
+  },
+  (t) => [index("agent_messages_project_idx").on(t.projectId, t.createdAt)],
+);
+
+export const agentUsageLogs = pgTable(
+  "agent_usage_logs",
+  {
+    id: id(),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    tier: text("tier").notNull(),
+    purpose: text("purpose").notNull(),
+    agentKey: text("agent_key"),
+    inputTokens: integer("input_tokens").notNull(),
+    outputTokens: integer("output_tokens").notNull(),
+    cost: doublePrecision("cost").notNull().default(0),
+    priced: boolean("priced").notNull().default(false),
+    leadId: uuid("lead_id"),
+    campaignId: uuid("campaign_id"),
+    proposalId: uuid("proposal_id"),
+    projectId: uuid("project_id"),
+    taskId: uuid("task_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("usage_created_idx").on(t.createdAt),
+    index("usage_lead_idx").on(t.leadId),
+    index("usage_campaign_idx").on(t.campaignId),
+    index("usage_project_idx").on(t.projectId),
+  ],
+);
+
+export const modelPrices = pgTable("model_prices", {
+  model: text("model").primaryKey(),
+  inputPerMTok: doublePrecision("input_per_mtok").notNull(),
+  outputPerMTok: doublePrecision("output_per_mtok").notNull(),
+  updatedAt: updatedAt(),
+});
+
+export const researchCache = pgTable("research_cache", {
+  key: text("key").primaryKey(),
+  content: text("content").notNull(),
+  createdAt: createdAt(),
+});
+
+// ───────────────────────────── CRM ─────────────────────────────
+
+export const clients = pgTable(
+  "clients",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    establishmentType: text("establishment_type").notNull().default(""), // school, warehouse, office…
+    industry: text("industry").notNull().default(""),
+    website: text("website").notNull().default(""),
+    address: text("address").notNull().default(""),
+    city: text("city").notNull().default(""),
+    size: text("size").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: deletedAt(),
+  },
+  (t) => [index("clients_name_idx").on(t.name)],
+);
+
+export const clientContacts = pgTable(
+  "client_contacts",
+  {
+    id: id(),
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+    fullName: text("full_name").notNull(),
+    position: text("position").notNull().default(""),
+    email: text("email").notNull().default(""),
+    phone: text("phone").notNull().default(""),
+    messengerPsid: text("messenger_psid").unique(),
+    webChatSession: text("web_chat_session").unique(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: deletedAt(),
+  },
+  (t) => [index("contacts_email_idx").on(t.email), index("contacts_phone_idx").on(t.phone)],
+);
+
+export const leads = pgTable(
+  "leads",
+  {
+    id: id(),
+    title: text("title").notNull(),
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+    contactId: uuid("contact_id").references(() => clientContacts.id, { onDelete: "set null" }),
+    source: text("source").notNull(),
+    sourceDetail: text("source_detail").notNull().default(""),
+    contactPermission: text("contact_permission").notNull().default("NONE"),
+    permissionEvidence: text("permission_evidence").notNull().default(""),
+    doNotContact: boolean("do_not_contact").notNull().default(false),
+    stage: text("stage").notNull().default("NEW_LEAD"),
+    stageChangedAt: ts("stage_changed_at").notNull().defaultNow(),
+    priority: text("priority").notNull().default("MEDIUM"),
+    score: integer("score").notNull().default(0),
+    scoreBreakdown: text("score_breakdown").notNull().default("{}"),
+    estimatedValue: money("estimated_value"),
+    requirements: text("requirements").notNull().default("{}"),
+    requirementsSummary: text("requirements_summary").notNull().default(""),
+    research: text("research").notNull().default(""),
+    researchedAt: ts("researched_at"),
+    qualification: text("qualification").notNull().default(""),
+    qualifiedAt: ts("qualified_at"),
+    interestLevel: text("interest_level").notNull().default("UNKNOWN"),
+    assignedAgentKey: text("assigned_agent_key"),
+    ownerUserId: uuid("owner_user_id").references(() => users.id, { onDelete: "set null" }),
+    campaignId: uuid("campaign_id").references(() => campaigns.id, { onDelete: "set null" }),
+    lastContactAt: ts("last_contact_at"),
+    lastInboundAt: ts("last_inbound_at"),
+    nextFollowUpAt: ts("next_follow_up_at"),
+    lostReason: text("lost_reason"),
+    wonAt: ts("won_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: deletedAt(),
+  },
+  (t) => [index("leads_stage_idx").on(t.stage), index("leads_source_idx").on(t.source), index("leads_created_idx").on(t.createdAt)],
+);
+
+export const leadActivities = pgTable(
+  "lead_activities",
+  {
+    id: id(),
+    leadId: uuid("lead_id").notNull().references(() => leads.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    content: text("content").notNull(),
+    agentKey: text("agent_key"),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("lead_activities_lead_idx").on(t.leadId, t.createdAt)],
+);
+
+// ───────────────────────────── PROJECTS ─────────────────────────────
+
+/**
+ * One record per CCTV project, created at workflow Step 2 (before inspection).
+ * Status follows the 12-step workflow; execution (IN_PROGRESS) can only be reached through the
+ * owner's AUTHORIZE PROJECT action, which stamps execution_authorized_*.
+ */
+export const projects = pgTable(
+  "projects",
+  {
+    id: id(),
+    code: text("code").notNull().unique(), // PRJ-2026-0001
+    name: text("name").notNull(),
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+    leadId: uuid("lead_id").unique().references(() => leads.id, { onDelete: "set null" }),
+    category: text("category").notNull().default("CCTV_INSTALLATION"),
+    establishmentType: text("establishment_type").notNull().default(""),
+    location: text("location").notNull().default(""),
+    description: text("description").notNull().default(""),
+    requirements: text("requirements").notNull().default("{}"), // structured client requirements (JSON)
+    status: text("status").notNull().default("PLANNING"),
+    statusChangedAt: ts("status_changed_at").notNull().defaultNow(),
+    priority: text("priority").notNull().default("NORMAL"),
+    assignedTechnicianId: uuid("assigned_technician_id").references(() => users.id, { onDelete: "set null" }),
+    assignedSalesId: uuid("assigned_sales_id").references(() => users.id, { onDelete: "set null" }),
+    handoffId: uuid("handoff_id").unique(),
+    contractValue: money("contract_value"),
+    startDate: ts("start_date"),
+    targetEndDate: ts("target_end_date"),
+    plan: text("plan").notNull().default(""),
+    executionAuthorizedBy: text("execution_authorized_by"),
+    executionAuthorizedAt: ts("execution_authorized_at"),
+    completedAt: ts("completed_at"),
+    createdBy: text("created_by").notNull().default("system"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: deletedAt(),
+  },
+  (t) => [index("projects_status_idx").on(t.status), index("projects_client_idx").on(t.clientId), index("projects_updated_idx").on(t.updatedAt)],
+);
+
+export const projectActivities = pgTable(
+  "project_activities",
+  {
+    id: id(),
+    projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+    type: text("type").notNull(), // STATUS_CHANGE | NOTE | APPROVAL | AGENT | DOCUMENT | ASSIGNMENT | SYSTEM
+    content: text("content").notNull(),
+    actorType: text("actor_type").notNull().default("SYSTEM"), // USER | AGENT | SYSTEM
+    actorId: text("actor_id"),
+    actorLabel: text("actor_label").notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (t) => [index("project_activities_idx").on(t.projectId, t.createdAt), index("project_activities_created_idx").on(t.createdAt)],
+);
+
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: id(),
+    title: text("title").notNull(),
+    description: text("description").notNull().default(""),
+    status: text("status").notNull().default("OPEN"),
+    priority: text("priority").notNull().default("NORMAL"),
+    department: text("department").notNull().default("SALES"),
+    assigneeAgentKey: text("assignee_agent_key"),
+    assigneeUserId: uuid("assignee_user_id").references(() => users.id, { onDelete: "set null" }),
+    assignedToOwner: boolean("assigned_to_owner").notNull().default(false),
+    dueAt: ts("due_at"),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    createdBy: text("created_by").notNull().default("system"),
+    completedAt: ts("completed_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("tasks_status_idx").on(t.status)],
+);
+
+export const approvals = pgTable(
+  "approvals",
+  {
+    id: id(),
+    type: text("type").notNull(),
+    status: text("status").notNull().default("PENDING"),
+    title: text("title").notNull(),
+    summary: text("summary").notNull().default(""),
+    payload: text("payload").notNull(),
+    /** JSON list of supporting documents: [{ label, url }] */
+    supportingDocuments: text("supporting_documents").notNull().default("[]"),
+    amount: money("amount"),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id").notNull(),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    requestedBy: text("requested_by").notNull(),
+    requestedByType: text("requested_by_type").notNull().default("AGENT"), // AGENT | USER
+    decidedById: uuid("decided_by_id").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: ts("decided_at"),
+    decisionNote: text("decision_note"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("approvals_status_idx").on(t.status, t.type), index("approvals_entity_idx").on(t.entityType, t.entityId)],
+);
+
+// ───────────────────────────── PRICING (interim, replaced in Phase 5) ─────────────────────────────
+
+export const products = pgTable("products", {
+  id: id(),
+  sku: text("sku").notNull().unique(),
+  name: text("name").notNull(),
+  category: text("category").notNull(),
+  brand: text("brand").notNull().default(""),
+  specs: text("specs").notNull().default(""),
+  unit: text("unit").notNull().default("pc"),
+  supplierName: text("supplier_name").notNull().default(""),
+  supplierCost: money("supplier_cost"),
+  costApproved: boolean("cost_approved").notNull().default(false),
+  costApprovedAt: ts("cost_approved_at"),
+  costApprovedBy: text("cost_approved_by"),
+  active: boolean("active").notNull().default(true),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  deletedAt: deletedAt(),
+});
+
+export const pricingRules = pgTable("pricing_rules", {
+  id: id(),
+  category: text("category").notNull().unique(),
+  markupPct: pctCol("markup_pct").notNull(),
+  updatedAt: updatedAt(),
+});
+
+// ───────────────────────────── SALES & MARKETING ─────────────────────────────
+
+export const optOuts = pgTable(
+  "opt_outs",
+  {
+    id: id(),
+    channel: text("channel").notNull(),
+    address: text("address").notNull(),
+    reason: text("reason").notNull().default(""),
+    source: text("source").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("opt_outs_channel_address").on(t.channel, t.address)],
+);
+
+export const messages = pgTable(
+  "messages",
+  {
+    id: id(),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "cascade" }),
+    channel: text("channel").notNull(),
+    direction: text("direction").notNull(),
+    status: text("status").notNull(),
+    toAddress: text("to_address").notNull().default(""),
+    fromAddress: text("from_address").notNull().default(""),
+    subject: text("subject").notNull().default(""),
+    body: text("body").notNull(),
+    purpose: text("purpose").notNull().default("GENERAL"),
+    agentKey: text("agent_key"),
+    campaignId: uuid("campaign_id").references(() => campaigns.id, { onDelete: "set null" }),
+    followUpId: uuid("follow_up_id"),
+    proposalId: uuid("proposal_id"),
+    dedupeHash: text("dedupe_hash"),
+    externalId: text("external_id"),
+    error: text("error"),
+    analyzed: boolean("analyzed").notNull().default(false),
+    analysis: text("analysis").notNull().default(""),
+    sentAt: ts("sent_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("messages_lead_idx").on(t.leadId, t.createdAt),
+    index("messages_dedupe_idx").on(t.dedupeHash),
+    index("messages_analysis_idx").on(t.direction, t.analyzed),
+    index("messages_status_idx").on(t.status),
+    index("messages_external_idx").on(t.externalId),
+  ],
+);
+
+export const followUps = pgTable(
+  "follow_ups",
+  {
+    id: id(),
+    leadId: uuid("lead_id").notNull().references(() => leads.id, { onDelete: "cascade" }),
+    proposalId: uuid("proposal_id"),
+    kind: text("kind").notNull(),
+    channel: text("channel").notNull().default("EMAIL"),
+    dueAt: ts("due_at").notNull(),
+    attempt: integer("attempt").notNull().default(1),
+    status: text("status").notNull().default("PENDING"),
+    note: text("note").notNull().default(""),
+    outcome: text("outcome").notNull().default(""),
+    messageId: uuid("message_id"),
+    createdBy: text("created_by").notNull().default("system"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("follow_ups_due_idx").on(t.status, t.dueAt)],
+);
+
+export const campaigns = pgTable("campaigns", {
+  id: id(),
+  code: text("code").notNull().unique(),
+  name: text("name").notNull(),
+  objective: text("objective").notNull().default(""),
+  channel: text("channel").notNull(),
+  audience: text("audience").notNull().default(""),
+  status: text("status").notNull().default("DRAFT"),
+  content: text("content").notNull().default(""),
+  budget: money("budget"),
+  spend: money("spend"),
+  startAt: ts("start_at"),
+  endAt: ts("end_at"),
+  externalPostId: text("external_post_id"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const knowledgeEntries = pgTable("knowledge_entries", {
+  id: id(),
+  title: text("title").notNull(),
+  content: text("content").notNull(),
+  approved: boolean("approved").notNull().default(false),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+// ───────────────────────────── QUOTATIONS (interim, split in Phases 6–7) ─────────────────────────────
+
+export const proposals = pgTable(
+  "proposals",
+  {
+    id: id(),
+    number: text("number").notNull().unique(),
+    leadId: uuid("lead_id").notNull().references(() => leads.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
+    version: integer("version").notNull().default(1),
+    status: text("status").notNull().default("DRAFT"),
+    designSummary: text("design_summary").notNull().default(""),
+    technicalSpecs: text("technical_specs").notNull().default("[]"),
+    assumptions: text("assumptions").notNull().default("[]"),
+    risks: text("risks").notNull().default("[]"),
+    cameraCount: integer("camera_count").notNull().default(0),
+    cableMeters: qty("cable_meters").notNull().default(0),
+    equipmentCost: money("equipment_cost").notNull().default(0),
+    equipmentPrice: money("equipment_price").notNull().default(0),
+    installationCost: money("installation_cost").notNull().default(0),
+    installationPrice: money("installation_price").notNull().default(0),
+    discount: money("discount").notNull().default(0),
+    subtotal: money("subtotal").notNull().default(0),
+    vatRate: pctCol("vat_rate").notNull().default(0),
+    vatAmount: money("vat_amount").notNull().default(0),
+    total: money("total").notNull().default(0),
+    grossProfit: money("gross_profit").notNull().default(0),
+    marginPct: pctCol("margin_pct").notNull().default(0),
+    pricingSnapshot: text("pricing_snapshot").notNull().default("{}"),
+    paymentTerms: text("payment_terms").notNull().default(""),
+    warrantyTerms: text("warranty_terms").notNull().default(""),
+    validUntil: ts("valid_until"),
+    generatedBy: text("generated_by").notNull().default("sales.proposal"),
+    sentAt: ts("sent_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("proposals_lead_idx").on(t.leadId), index("proposals_status_idx").on(t.status)],
+);
+
+/** Immutable line snapshot: prices are copied at generation time and never re-read. */
+export const proposalItems = pgTable("proposal_items", {
+  id: id(),
+  proposalId: uuid("proposal_id").notNull().references(() => proposals.id, { onDelete: "cascade" }),
+  productId: uuid("product_id").references(() => products.id),
+  kind: text("kind").notNull().default("EQUIPMENT"),
+  description: text("description").notNull(),
+  purpose: text("purpose").notNull().default(""),
+  quantity: qty("quantity").notNull(),
+  unit: text("unit").notNull().default("pc"),
+  unitCost: money("unit_cost").notNull(),
+  unitPrice: money("unit_price").notNull(),
+  lineCost: money("line_cost").notNull(),
+  linePrice: money("line_price").notNull(),
+});
+
+export const projectHandoffs = pgTable("project_handoffs", {
+  id: id(),
+  leadId: uuid("lead_id").notNull().references(() => leads.id, { onDelete: "cascade" }),
+  proposalId: uuid("proposal_id").notNull(),
+  dealApprovalId: uuid("deal_approval_id").notNull(),
+  status: text("status").notNull().default("AWAITING_AUTHORIZATION"),
+  customerInfo: text("customer_info").notNull(),
+  approvedScope: text("approved_scope").notNull(),
+  approvedQuotation: text("approved_quotation").notNull(),
+  equipmentRequirements: text("equipment_requirements").notNull(),
+  installationRequirements: text("installation_requirements").notNull(),
+  plannedStartDate: ts("planned_start_date"),
+  durationDays: integer("duration_days").notNull().default(7),
+  customerCommitments: text("customer_commitments").notNull().default(""),
+  authorizedBy: text("authorized_by"),
+  authorizedAt: ts("authorized_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+// ───────────────────────────── Relations ─────────────────────────────
+
+export const usersRelations = relations(users, ({ many }) => ({ userRoles: many(userRoles), sessions: many(sessions) }));
+export const rolesRelations = relations(roles, ({ many }) => ({ rolePermissions: many(rolePermissions), userRoles: many(userRoles) }));
+export const rolePermissionsRelations = relations(rolePermissions, ({ one }) => ({
+  role: one(roles, { fields: [rolePermissions.roleId], references: [roles.id] }),
+  permission: one(permissions, { fields: [rolePermissions.permissionId], references: [permissions.id] }),
+}));
+export const userRolesRelations = relations(userRoles, ({ one }) => ({
+  user: one(users, { fields: [userRoles.userId], references: [users.id] }),
+  role: one(roles, { fields: [userRoles.roleId], references: [roles.id] }),
+}));
+export const sessionsRelations = relations(sessions, ({ one }) => ({ user: one(users, { fields: [sessions.userId], references: [users.id] }) }));
+
+export const clientsRelations = relations(clients, ({ many }) => ({ contacts: many(clientContacts), leads: many(leads), projects: many(projects) }));
+export const clientContactsRelations = relations(clientContacts, ({ one }) => ({
+  company: one(clients, { fields: [clientContacts.clientId], references: [clients.id] }),
+}));
+export const leadsRelations = relations(leads, ({ one, many }) => ({
+  company: one(clients, { fields: [leads.clientId], references: [clients.id] }),
+  contact: one(clientContacts, { fields: [leads.contactId], references: [clientContacts.id] }),
+  campaign: one(campaigns, { fields: [leads.campaignId], references: [campaigns.id] }),
+  activities: many(leadActivities),
+  messages: many(messages),
+  followUps: many(followUps),
+  proposals: many(proposals),
+  handoffs: many(projectHandoffs),
+}));
+export const leadActivitiesRelations = relations(leadActivities, ({ one }) => ({ lead: one(leads, { fields: [leadActivities.leadId], references: [leads.id] }) }));
+export const messagesRelations = relations(messages, ({ one }) => ({
+  lead: one(leads, { fields: [messages.leadId], references: [leads.id] }),
+  campaign: one(campaigns, { fields: [messages.campaignId], references: [campaigns.id] }),
+}));
+export const followUpsRelations = relations(followUps, ({ one }) => ({ lead: one(leads, { fields: [followUps.leadId], references: [leads.id] }) }));
+export const campaignsRelations = relations(campaigns, ({ many }) => ({ leads: many(leads), messages: many(messages) }));
+export const proposalsRelations = relations(proposals, ({ one, many }) => ({
+  lead: one(leads, { fields: [proposals.leadId], references: [leads.id] }),
+  project: one(projects, { fields: [proposals.projectId], references: [projects.id] }),
+  items: many(proposalItems),
+}));
+export const proposalItemsRelations = relations(proposalItems, ({ one }) => ({
+  proposal: one(proposals, { fields: [proposalItems.proposalId], references: [proposals.id] }),
+  product: one(products, { fields: [proposalItems.productId], references: [products.id] }),
+}));
+export const projectHandoffsRelations = relations(projectHandoffs, ({ one }) => ({ lead: one(leads, { fields: [projectHandoffs.leadId], references: [leads.id] }) }));
+export const projectsRelations = relations(projects, ({ one, many }) => ({
+  client: one(clients, { fields: [projects.clientId], references: [clients.id] }),
+  lead: one(leads, { fields: [projects.leadId], references: [leads.id] }),
+  handoff: one(projectHandoffs, { fields: [projects.handoffId], references: [projectHandoffs.id] }),
+  technician: one(users, { fields: [projects.assignedTechnicianId], references: [users.id] }),
+  activities: many(projectActivities),
+  tasks: many(tasks),
+}));
+export const projectActivitiesRelations = relations(projectActivities, ({ one }) => ({
+  project: one(projects, { fields: [projectActivities.projectId], references: [projects.id] }),
+}));
+export const tasksRelations = relations(tasks, ({ one }) => ({
+  lead: one(leads, { fields: [tasks.leadId], references: [leads.id] }),
+  project: one(projects, { fields: [tasks.projectId], references: [projects.id] }),
+}));
+export const approvalsRelations = relations(approvals, ({ one }) => ({
+  lead: one(leads, { fields: [approvals.leadId], references: [leads.id] }),
+  project: one(projects, { fields: [approvals.projectId], references: [projects.id] }),
+  decidedBy: one(users, { fields: [approvals.decidedById], references: [users.id] }),
+}));
+
+export type Lead = typeof leads.$inferSelect;
+export type AiAgent = typeof aiAgents.$inferSelect;
+export type Message = typeof messages.$inferSelect;
+export type Proposal = typeof proposals.$inferSelect;
+export type Product = typeof products.$inferSelect;
+export type Approval = typeof approvals.$inferSelect;
+export type Campaign = typeof campaigns.$inferSelect;
+export type FollowUp = typeof followUps.$inferSelect;
+export type Project = typeof projects.$inferSelect;
+
