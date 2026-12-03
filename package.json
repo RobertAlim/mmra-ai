@@ -2,7 +2,7 @@
   "name": "mmra-ai-workflow",
   "version": "1.0.0",
   "private": true,
-  "description": "MMRA IT Solutions – AI-powered CCTV project operations platform",
+  "description": "MMRA IT Solutions \u2013 AI-powered CCTV project operations platform",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -14,7 +14,8 @@
     "db:studio": "drizzle-kit studio",
     "setup": "npm run db:migrate && npm run db:seed",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "user:reset-password": "tsx scripts/reset-password.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1184.0",
@@ -53,6 +54,6 @@
     "typescript": "5.9.2"
   },
   "engines": {
-    "node": ">=20.9"
+    "node": ">=20.19 <21 || >=22.12"
   }
 }

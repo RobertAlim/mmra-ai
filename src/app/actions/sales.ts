@@ -2,7 +2,7 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { clients, clientContacts, followUps, leads, messages } from "@/db/schema";
-import { requireAdmin, requireOwner, requireUser } from "@/lib/auth";
+import { requireAdmin, requireOwner, requirePermission, requireUser } from "@/lib/auth";
 import { CHANNELS, LEAD_SOURCES, CONTACT_PERMISSIONS, type StageKey } from "@/lib/constants";
 import { recordOptOut } from "@/lib/comms/optout";
 import { queueOutbound } from "@/lib/comms/outbound";
@@ -11,7 +11,7 @@ import { addActivity } from "@/lib/log";
 import { recordInbound } from "@/lib/sales/conversations";
 import { markWon, submitDealForApproval } from "@/lib/sales/deals";
 import { scheduleActivity } from "@/lib/sales/followups";
-import { changeStage, createLead, recomputeScore } from "@/lib/sales/leads";
+import { archiveLead, changeStage, createLead, recomputeScore, restoreLead } from "@/lib/sales/leads";
 import { sendIntroduction } from "@/lib/sales/outreach";
 import { generateProposal, recordCustomerResponse, requestProposalSend, updateCommercials } from "@/lib/sales/proposals";
 import { qualifyLead } from "@/lib/sales/qualification";
@@ -379,5 +379,18 @@ export async function prospectingPlanAction() {
   await run("/sales", async () => {
     await generateProspectingPlan();
     return "Prospecting plan generated";
+  });
+}
+
+export async function archiveLeadAction(fd: FormData) {
+  const user = await requirePermission("leads.manage");
+  const id = str(fd, "leadId");
+  await run(`/sales/leads/${id}`, async () => {
+    if (str(fd, "op") === "restore") {
+      await restoreLead(id, { userId: user.id, email: user.email });
+      return "Lead restored";
+    }
+    await archiveLead(id, { userId: user.id, email: user.email }, str(fd, "reason"));
+    return "Lead archived";
   });
 }

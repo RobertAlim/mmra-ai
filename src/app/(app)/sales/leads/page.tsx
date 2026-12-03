@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, ilike, isNotNull, isNull, or, type SQL } from "drizzle-orm";
 import Link from "next/link";
 import { Empty, Flash, PageHeader, StageBadge, StatusBadge } from "@/components/ui";
 import { db } from "@/db";
@@ -10,7 +10,7 @@ import { enforceRoute } from "@/lib/auth";
 export default async function LeadsPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   await enforceRoute();
   const sp = await searchParams;
-  const conds: SQL[] = [];
+  const conds: SQL[] = [sp.archived === "1" ? isNotNull(leads.deletedAt) : isNull(leads.deletedAt)];
   if (sp.stage) conds.push(eq(leads.stage, sp.stage));
   if (sp.source) conds.push(eq(leads.source, sp.source));
   if (sp.priority) conds.push(eq(leads.priority, sp.priority));
@@ -48,6 +48,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           <option value="">Any priority</option>
           <option>HIGH</option><option>MEDIUM</option><option>LOW</option>
         </select>
+        <label className="check"><input type="checkbox" name="archived" value="1" defaultChecked={sp.archived === "1"} /> Archived</label>
         <button type="submit">Filter</button>
       </form>
       <div className="card">

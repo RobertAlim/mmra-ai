@@ -60,6 +60,8 @@ erDiagram
   permissions ||--o{ role_permissions : in
   users ||--o{ sessions : signs_in
   clients ||--o{ client_contacts : has
+  clients ||--o{ client_activities : history
+  client_contacts ||--o{ projects : site_contact
   clients ||--o{ leads : generates
   clients ||--o{ projects : owns
   leads ||--o| projects : becomes
@@ -138,8 +140,8 @@ these tables end-to-end; Phase 1 creates them.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 Foundation | Next.js 16, PostgreSQL/Neon + migrations, secure auth, 6 roles with RBAC, layout & dashboard redesign, core schema, audit log, test suite | **Done – this delivery** |
-| 2 CRM & projects | Clients module, contacts, lead→project conversion UX, project activity & assignment screens, soft-delete flows | Next (basic project pages exist) |
+| 1 Foundation | Next.js 16, PostgreSQL/Neon + migrations, secure auth, 6 roles with RBAC, layout & dashboard redesign, core schema, audit log, test suite; Brevo email, R2 storage path | **Done** |
+| 2 CRM & projects | Clients & contacts (primary contact, history, archive/restore), structured client requirements with missing-info detection, Sales Agent requirement intake → Coordinator handoff, lead→project carry-over, project filters/board, assignment notifications, archive/restore for clients, contacts, projects, leads | **Done** |
 | 3 Site inspection | Mobile forms, areas, 2D drawing, image annotation, cable measurement, equipment/storage/power, R2 uploads, offline sync, submission statuses | Planned |
 | 4 Technical Agent | Inspection analysis (vision), storage/bandwidth/PoE/power calculators, reports, BOM, supervisor validation | Planned |
 | 5 Pricing & suppliers | Spreadsheet-style items, suppliers, supplier prices, comparison, price history, snapshots | Planned |
@@ -194,7 +196,14 @@ arithmetic, pricing, quantities, validation or status changes.
 
 ---
 
-## 7. Changes to rules from the first implementation (please confirm)
+## 7. Phase 2 notes
+
+- **Requirements vs measurements:** project requirements are what the client *stated*. The Sales Agent may only record stated facts; unknowns stay empty and are listed as missing. Physical measurements come from the Phase 3 inspection and are stored separately.
+- **Archiving:** clients, contacts, projects and leads are soft-deleted (`deleted_at`) and restorable. Clients with authorized/in-progress projects, projects that are authorized/in progress, and leads in approval stages cannot be archived.
+- **Assignments** notify the assigned technician / sales owner in-app (targeted notifications) and are audited.
+- Migration `0001_phase2_crm_projects` is additive (new `client_activities` table and nullable/defaulted columns) – safe on existing data.
+
+## 8. Changes to rules from the first implementation (please confirm)
 
 | Area | Before | Now | Reason |
 |---|---|---|---|

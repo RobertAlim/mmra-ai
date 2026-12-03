@@ -10,9 +10,10 @@ export const NAV: NavGroup[] = [
     key: "leads",
     label: "Leads & Clients",
     icon: "users",
-    perm: ["leads.view"],
+    perm: ["leads.view", "clients.view"],
     links: [
       { href: "/sales/leads", label: "Leads", perm: ["leads.view"] },
+      { href: "/clients", label: "Clients", perm: ["clients.view"] },
       { href: "/sales/pipeline", label: "Sales pipeline", perm: ["leads.view"] },
       { href: "/sales/follow-ups", label: "Follow-ups", perm: ["leads.view"] },
       { href: "/sales/communications", label: "Communications", perm: ["communications.view"] },

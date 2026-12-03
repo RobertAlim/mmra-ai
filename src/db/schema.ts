@@ -4,7 +4,7 @@
  *
  * Phase 1 groups
  *   USER MANAGEMENT   users, roles, permissions, role_permissions, user_roles, sessions, rate_limits
- *   CRM & PROJECTS    clients, client_contacts, leads, lead_activities, projects, project_activities
+ *   CRM & PROJECTS    clients, client_contacts, client_activities, leads, lead_activities, projects, project_activities
  *   SYSTEM CONTROL    approvals, notifications, audit_logs, system_settings, reports, tasks
  *   AI AGENTS         ai_agents, agent_tasks, agent_executions, agent_messages, agent_usage_logs,
  *                     model_prices, research_cache
@@ -326,6 +326,9 @@ export const clients = pgTable(
     name: text("name").notNull(),
     establishmentType: text("establishment_type").notNull().default(""), // school, warehouse, office…
     industry: text("industry").notNull().default(""),
+    phone: text("phone").notNull().default(""),
+    email: text("email").notNull().default(""),
+    tin: text("tin").notNull().default(""),
     website: text("website").notNull().default(""),
     address: text("address").notNull().default(""),
     city: text("city").notNull().default(""),
@@ -349,11 +352,29 @@ export const clientContacts = pgTable(
     phone: text("phone").notNull().default(""),
     messengerPsid: text("messenger_psid").unique(),
     webChatSession: text("web_chat_session").unique(),
+    isPrimary: boolean("is_primary").notNull().default(false),
+    notes: text("notes").notNull().default(""),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     deletedAt: deletedAt(),
   },
-  (t) => [index("contacts_email_idx").on(t.email), index("contacts_phone_idx").on(t.phone)],
+  (t) => [index("contacts_client_idx").on(t.clientId), index("contacts_email_idx").on(t.email), index("contacts_phone_idx").on(t.phone)],
+);
+
+/** Client communication & account history (notes, calls, meetings, system events). */
+export const clientActivities = pgTable(
+  "client_activities",
+  {
+    id: id(),
+    clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+    type: text("type").notNull(), // NOTE | CALL | MEETING | EMAIL | SYSTEM
+    content: text("content").notNull(),
+    actorType: text("actor_type").notNull().default("USER"),
+    actorId: text("actor_id"),
+    actorLabel: text("actor_label").notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (t) => [index("client_activities_idx").on(t.clientId, t.createdAt)],
 );
 
 export const leads = pgTable(
@@ -435,6 +456,8 @@ export const projects = pgTable(
     priority: text("priority").notNull().default("NORMAL"),
     assignedTechnicianId: uuid("assigned_technician_id").references(() => users.id, { onDelete: "set null" }),
     assignedSalesId: uuid("assigned_sales_id").references(() => users.id, { onDelete: "set null" }),
+    siteContactId: uuid("site_contact_id").references(() => clientContacts.id, { onDelete: "set null" }),
+    requirementsUpdatedAt: ts("requirements_updated_at"),
     handoffId: uuid("handoff_id").unique(),
     contractValue: money("contract_value"),
     startDate: ts("start_date"),
@@ -719,7 +742,12 @@ export const projectHandoffs = pgTable("project_handoffs", {
 
 // ───────────────────────────── Relations ─────────────────────────────
 
-export const usersRelations = relations(users, ({ many }) => ({ userRoles: many(userRoles), sessions: many(sessions) }));
+export const usersRelations = relations(users, ({ many }) => ({
+  userRoles: many(userRoles),
+  sessions: many(sessions),
+  techProjects: many(projects, { relationName: "projectTechnician" }),
+  salesProjects: many(projects, { relationName: "projectSales" }),
+}));
 export const rolesRelations = relations(roles, ({ many }) => ({ rolePermissions: many(rolePermissions), userRoles: many(userRoles) }));
 export const rolePermissionsRelations = relations(rolePermissions, ({ one }) => ({
   role: one(roles, { fields: [rolePermissions.roleId], references: [roles.id] }),
@@ -731,9 +759,12 @@ export const userRolesRelations = relations(userRoles, ({ one }) => ({
 }));
 export const sessionsRelations = relations(sessions, ({ one }) => ({ user: one(users, { fields: [sessions.userId], references: [users.id] }) }));
 
-export const clientsRelations = relations(clients, ({ many }) => ({ contacts: many(clientContacts), leads: many(leads), projects: many(projects) }));
+export const clientsRelations = relations(clients, ({ many }) => ({ contacts: many(clientContacts), leads: many(leads), projects: many(projects), activities: many(clientActivities) }));
 export const clientContactsRelations = relations(clientContacts, ({ one }) => ({
   company: one(clients, { fields: [clientContacts.clientId], references: [clients.id] }),
+}));
+export const clientActivitiesRelations = relations(clientActivities, ({ one }) => ({
+  client: one(clients, { fields: [clientActivities.clientId], references: [clients.id] }),
 }));
 export const leadsRelations = relations(leads, ({ one, many }) => ({
   company: one(clients, { fields: [leads.clientId], references: [clients.id] }),
@@ -766,7 +797,9 @@ export const projectsRelations = relations(projects, ({ one, many }) => ({
   client: one(clients, { fields: [projects.clientId], references: [clients.id] }),
   lead: one(leads, { fields: [projects.leadId], references: [leads.id] }),
   handoff: one(projectHandoffs, { fields: [projects.handoffId], references: [projectHandoffs.id] }),
-  technician: one(users, { fields: [projects.assignedTechnicianId], references: [users.id] }),
+  technician: one(users, { fields: [projects.assignedTechnicianId], references: [users.id], relationName: "projectTechnician" }),
+  sales: one(users, { fields: [projects.assignedSalesId], references: [users.id], relationName: "projectSales" }),
+  siteContact: one(clientContacts, { fields: [projects.siteContactId], references: [clientContacts.id] }),
   activities: many(projectActivities),
   tasks: many(tasks),
 }));

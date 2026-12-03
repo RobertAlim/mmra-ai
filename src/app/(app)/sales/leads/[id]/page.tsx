@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   addNoteAction,
+  archiveLeadAction,
   cancelFollowUpAction,
   changeStageAction,
   generateProposalAction,
@@ -57,6 +58,8 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
         <StatusBadge status={lead.priority} />
         <span className="badge">score {lead.score}</span>
         {lead.doNotContact && <span className="badge bad">do not contact</span>}
+        {lead.deletedAt && <span className="badge mute">archived</span>}
+        {lead.company && hasPermission(user, "clients.view") && <Link className="btn secondary" href={`/clients/${lead.company.id}`}>Client</Link>}
       </PageHeader>
       <Flash sp={sp} />
 
@@ -302,6 +305,19 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
               <Field label="Permission evidence"><textarea name="permissionEvidence" rows={2} defaultValue={lead.permissionEvidence} /></Field>
               <SubmitButton className="secondary">Save</SubmitButton>
             </form>
+            {hasPermission(user, "leads.manage") && (
+              <form action={archiveLeadAction} className="row" style={{ marginTop: 12 }}>
+                {hidden}
+                {lead.deletedAt ? (
+                  <SubmitButton className="secondary small" name="op" value="restore">Restore lead</SubmitButton>
+                ) : (
+                  <>
+                    <input name="reason" placeholder="Reason to archive (duplicate, spam…)" style={{ width: 260 }} />
+                    <SubmitButton className="secondary small" name="op" value="archive" confirm="Archive this lead? It will be hidden from lists and follow-ups stop.">Archive lead</SubmitButton>
+                  </>
+                )}
+              </form>
+            )}
             {!lead.doNotContact && (
               <form action={optOutAction} className="row" style={{ marginTop: 12 }}>
                 {hidden}

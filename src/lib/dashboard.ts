@@ -1,5 +1,5 @@
 /** Executive dashboard figures – all computed from live records (no sample data). */
-import { and, count, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { agentExecutions, aiAgents, approvals, leadActivities, leads, projectActivities, projects } from "@/db/schema";
 import { aiConfigured } from "./ai/provider";
@@ -19,11 +19,11 @@ const trend = (now: number, before: number) => (before === 0 ? (now > 0 ? null :
 export async function dashboardData(opts: { technicianId?: string } = {}) {
   const thisMonth = monthStart(0);
   const lastMonth = monthStart(-1);
-  const scope = opts.technicianId ? eq(projects.assignedTechnicianId, opts.technicianId) : undefined;
+  const scope = and(isNull(projects.deletedAt), opts.technicianId ? eq(projects.assignedTechnicianId, opts.technicianId) : undefined);
 
   const [[leadsNow], [leadsBefore], [projNow], [projBefore], byStatus, pendingApprovals, recent] = await Promise.all([
-    db.select({ n: count() }).from(leads).where(gte(leads.createdAt, thisMonth)),
-    db.select({ n: count() }).from(leads).where(and(gte(leads.createdAt, lastMonth), lt(leads.createdAt, thisMonth))),
+    db.select({ n: count() }).from(leads).where(and(isNull(leads.deletedAt), gte(leads.createdAt, thisMonth))),
+    db.select({ n: count() }).from(leads).where(and(isNull(leads.deletedAt), gte(leads.createdAt, lastMonth), lt(leads.createdAt, thisMonth))),
     db.select({ n: count() }).from(projects).where(and(gte(projects.createdAt, thisMonth), scope)),
     db.select({ n: count() }).from(projects).where(and(gte(projects.createdAt, lastMonth), lt(projects.createdAt, thisMonth), scope)),
     db.select({ status: projects.status, n: count() }).from(projects).where(scope).groupBy(projects.status),

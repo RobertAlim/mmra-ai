@@ -36,6 +36,8 @@ Local database without Neon: set `DATABASE_URL="pglite://./data/pglite"`.
 every minute (Vercel sends `Authorization: Bearer CRON_SECRET`). Per-minute cron needs a paid Vercel plan.
 On Hobby, point any external scheduler at `GET /api/cron` with that header instead.
 
+**Forgot a password?** `npm run user:reset-password -- user@mmra.ph "NewPassword123"` (signs that user out everywhere).
+
 **Schema changes:** edit `src/db/schema.ts` → `npm run db:generate` → review the SQL in `/drizzle` → `npm run db:migrate`.
 
 See **docs/ARCHITECTURE.md** for the architecture, entity relationships, agent flow, phase plan and AI cost model.
@@ -167,5 +169,3 @@ src/app/(app)/                             authenticated UI (dashboard, sales, C
 src/app/api/                               website chat, Messenger & SMS webhooks, cron trigger
 src/app/inquiry, src/app/q, src/app/unsubscribe   public pages
 ```
-#   m m r a - a i  
- 

@@ -13,6 +13,7 @@ export default async function NewProjectPage({ searchParams }: { searchParams: P
   await requirePermission("projects.manage");
   const sp = await searchParams;
   const lead = sp.lead ? await db.query.leads.findFirst({ where: eq(leads.id, sp.lead), with: { company: true } }) : null;
+  const presetClient = sp.client ? await db.query.clients.findFirst({ where: eq(clients.id, sp.client) }) : null;
   const [clientList, techs, sales] = await Promise.all([
     db.query.clients.findMany({ where: isNull(clients.deletedAt), orderBy: asc(clients.name), limit: 500 }),
     usersWithRole("TECHNICIAN"),
@@ -24,11 +25,11 @@ export default async function NewProjectPage({ searchParams }: { searchParams: P
       <Flash sp={sp} />
       <form action={createProjectAction} className="card">
         {lead && <input type="hidden" name="leadId" value={lead.id} />}
-        {lead && <p className="notice">Creating the project for lead <b>{lead.title}</b>. Client and requirements carry over.</p>}
+        {lead && <p className="notice">Creating the project for lead <b>{lead.title}</b>. Client, contact and gathered requirements carry over.</p>}
         <div className="grid g2">
-          <Field label="Project name"><input name="name" required defaultValue={lead ? `${lead.company?.name ?? lead.title} – CCTV Installation` : ""} /></Field>
+          <Field label="Project name"><input name="name" required defaultValue={lead ? `${lead.company?.name ?? lead.title} – CCTV Installation` : presetClient ? `${presetClient.name} – CCTV Installation` : ""} /></Field>
           <Field label="Establishment type">
-            <select name="establishmentType" defaultValue="">
+            <select name="establishmentType" defaultValue={presetClient?.establishmentType ?? ""}>
               <option value="">Select…</option>
               {ESTABLISHMENT_TYPES.map((t) => <option key={t}>{t}</option>)}
             </select>
@@ -36,7 +37,7 @@ export default async function NewProjectPage({ searchParams }: { searchParams: P
           {!lead && (
             <>
               <Field label="Existing client">
-                <select name="clientId" defaultValue="">
+                <select name="clientId" defaultValue={sp.client ?? ""}>
                   <option value="">— New client (enter below) —</option>
                   {clientList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
@@ -44,7 +45,7 @@ export default async function NewProjectPage({ searchParams }: { searchParams: P
               <Field label="…or new client name"><input name="clientName" /></Field>
             </>
           )}
-          <Field label="Project location"><input name="location" placeholder="e.g. Pasay City" /></Field>
+          <Field label="Project location"><input name="location" placeholder="e.g. Pasay City" defaultValue={presetClient?.city ?? ""} /></Field>
           <Field label="Assigned technician">
             <select name="assignedTechnicianId" defaultValue="">
               <option value="">Unassigned</option>

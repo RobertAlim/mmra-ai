@@ -6,6 +6,7 @@
 import { and, count, desc, eq, like } from "drizzle-orm";
 import { db } from "@/db";
 import { clients, leads, projectActivities, projects } from "@/db/schema";
+import { notify } from "./log";
 import { audit } from "./security";
 
 export const PROJECT_STATUSES = [
@@ -61,9 +62,15 @@ export async function createProject(input: NewProjectInput, actor: Actor) {
     if (existing) throw new Error(`Lead already has project ${existing.code}`);
   }
   let clientId = input.clientId ?? null;
-  if (!clientId && input.leadId) {
+  let requirements = input.requirements;
+  let siteContactId: string | null = null;
+  if (input.leadId) {
     const lead = await db.query.leads.findFirst({ where: eq(leads.id, input.leadId) });
-    clientId = lead?.clientId ?? null;
+    if (!lead) throw new Error("Lead not found");
+    clientId = clientId ?? lead.clientId ?? null;
+    siteContactId = lead.contactId ?? null;
+    // Carry the requirements already gathered on the lead into the project (Step 1 → Step 2).
+    if (requirements === undefined) requirements = parseJsonSafe(lead.requirements);
   }
   if (!clientId && input.clientName?.trim()) {
     const [c] = await db.insert(clients).values({ name: input.clientName.trim(), establishmentType: input.establishmentType ?? "" }).returning();
@@ -82,7 +89,8 @@ export async function createProject(input: NewProjectInput, actor: Actor) {
           establishmentType: input.establishmentType ?? "",
           location: input.location ?? "",
           description: input.description ?? "",
-          requirements: JSON.stringify(input.requirements ?? {}),
+          requirements: JSON.stringify(requirements ?? {}),
+          siteContactId,
           assignedTechnicianId: input.assignedTechnicianId ?? null,
           assignedSalesId: input.assignedSalesId ?? null,
           createdBy: actor.label,
@@ -116,6 +124,14 @@ export async function changeProjectStatus(projectId: string, status: ProjectStat
   return updated;
 }
 
+function parseJsonSafe(v: string) {
+  try {
+    return JSON.parse(v || "{}");
+  } catch {
+    return {};
+  }
+}
+
 export async function projectForLead(leadId: string) {
   return db.query.projects.findFirst({ where: eq(projects.leadId, leadId) });
 }
@@ -127,4 +143,49 @@ export async function recentProjects(limit = 8, onlyTechnicianId?: string) {
     limit,
     with: { client: true },
   });
+}
+
+// ── Phase 2: assignments, archive/restore ──
+
+const CLOSED_OR_ACTIVE = ["IN_PROGRESS", "AWAITING_AUTHORIZATION"];
+
+export async function assignProject(projectId: string, input: { technicianId: string | null; salesId: string | null }, actor: Actor) {
+  const p = await db.query.projects.findFirst({ where: eq(projects.id, projectId) });
+  if (!p || p.deletedAt) throw new Error("Project not found");
+  const { usersWithRole } = await import("./users");
+  if (input.technicianId && !(await usersWithRole("TECHNICIAN")).some((u) => u.id === input.technicianId)) throw new Error("Selected user is not an active technician");
+  if (input.salesId && !(await usersWithRole("SALES")).some((u) => u.id === input.salesId)) throw new Error("Selected user is not active sales staff");
+  await db.update(projects).set({ assignedTechnicianId: input.technicianId, assignedSalesId: input.salesId }).where(eq(projects.id, projectId));
+  const parts: string[] = [];
+  if (p.assignedTechnicianId !== input.technicianId) {
+    parts.push(input.technicianId ? "technician assigned" : "technician unassigned");
+    if (input.technicianId)
+      await notify("IMPORTANT", `New project assigned: ${p.code}`, `${p.name}${p.location ? ` – ${p.location}` : ""}`, `/projects/${p.id}`, { userId: input.technicianId });
+  }
+  if (p.assignedSalesId !== input.salesId) {
+    parts.push(input.salesId ? "sales owner assigned" : "sales owner unassigned");
+    if (input.salesId) await notify("INFO", `You own project ${p.code}`, p.name, `/projects/${p.id}`, { userId: input.salesId });
+  }
+  if (parts.length) {
+    await logProjectActivity(projectId, "ASSIGNMENT", parts.join("; "), actor);
+    await audit({ actorType: actor.type, actorId: actor.id, actorLabel: actor.label, action: "project.assign", entityType: "project", entityId: projectId, projectId, detail: input });
+  }
+}
+
+export async function archiveProject(projectId: string, actor: Actor, reason: string) {
+  const p = await db.query.projects.findFirst({ where: eq(projects.id, projectId) });
+  if (!p || p.deletedAt) throw new Error("Project not found");
+  if (CLOSED_OR_ACTIVE.includes(p.status)) throw new Error("Authorized or in-progress projects cannot be archived – put them on hold or complete them");
+  if (!reason.trim()) throw new Error("Give a reason for archiving");
+  await db.update(projects).set({ deletedAt: new Date() }).where(eq(projects.id, projectId));
+  await logProjectActivity(projectId, "SYSTEM", `Project archived: ${reason}`, actor);
+  await audit({ actorType: actor.type, actorId: actor.id, actorLabel: actor.label, action: "project.archive", entityType: "project", entityId: projectId, projectId, detail: { reason } });
+}
+
+export async function restoreProject(projectId: string, actor: Actor) {
+  const p = await db.query.projects.findFirst({ where: eq(projects.id, projectId) });
+  if (!p || !p.deletedAt) throw new Error("Project is not archived");
+  await db.update(projects).set({ deletedAt: null }).where(eq(projects.id, projectId));
+  await logProjectActivity(projectId, "SYSTEM", "Project restored", actor);
+  await audit({ actorType: actor.type, actorId: actor.id, actorLabel: actor.label, action: "project.restore", entityType: "project", entityId: projectId, projectId });
 }

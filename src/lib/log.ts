@@ -56,6 +56,12 @@ export async function addActivity(leadId: string, type: string, content: string,
   });
 }
 
-export async function notify(level: "INFO" | "IMPORTANT" | "URGENT", title: string, body: string, link?: string) {
-  await db.insert(notifications).values({ level, title, body: truncate(body, 2000), link: link ?? null });
+export async function notify(
+  level: "INFO" | "IMPORTANT" | "URGENT",
+  title: string,
+  body: string,
+  link?: string,
+  target?: { userId?: string | null; roleKey?: string | null },
+) {
+  await db.insert(notifications).values({ level, title, body: truncate(body, 2000), link: link ?? null, userId: target?.userId ?? null, roleKey: target?.roleKey ?? null });
 }

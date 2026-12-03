@@ -213,3 +213,27 @@ export function transcript(msgs: { direction: string; channel: string; body: str
     .map((m) => `[${m.createdAt.toISOString().slice(0, 16)}] ${m.direction === "INBOUND" ? "CUSTOMER" : "MMRA"} (${m.channel}): ${m.body.slice(0, 1200)}`)
     .join("\n");
 }
+
+/** Soft-delete a lead (spam, duplicates, test entries). Leads tied to an authorized project cannot be archived. */
+export async function archiveLead(leadId: string, by: { userId: string; email: string }, reason: string) {
+  const lead = await db.query.leads.findFirst({ where: eq(leads.id, leadId) });
+  if (!lead || lead.deletedAt) throw new Error("Lead not found");
+  if (!reason.trim()) throw new Error("Give a reason for archiving");
+  if (["AWAITING_OWNER_APPROVAL", "DEAL_APPROVED", "PROJECT_AWAITING_AUTHORIZATION", "PROJECT_ACTIVATED", "WON"].includes(lead.stage))
+    throw new Error("Leads in the approval / project stages cannot be archived");
+  const { cancelAutomatedFollowUps } = await import("@/lib/comms/optout");
+  await cancelAutomatedFollowUps(leadId, "Lead archived");
+  await db.update(leads).set({ deletedAt: new Date() }).where(eq(leads.id, leadId));
+  await addActivity(leadId, "SYSTEM", `Lead archived: ${reason}`, { userId: by.userId });
+  const { audit } = await import("@/lib/security");
+  await audit({ actorType: "USER", actorId: by.userId, actorLabel: by.email, action: "lead.archive", entityType: "lead", entityId: leadId, detail: { reason } });
+}
+
+export async function restoreLead(leadId: string, by: { userId: string; email: string }) {
+  const lead = await db.query.leads.findFirst({ where: eq(leads.id, leadId) });
+  if (!lead || !lead.deletedAt) throw new Error("Lead is not archived");
+  await db.update(leads).set({ deletedAt: null }).where(eq(leads.id, leadId));
+  await addActivity(leadId, "SYSTEM", "Lead restored", { userId: by.userId });
+  const { audit } = await import("@/lib/security");
+  await audit({ actorType: "USER", actorId: by.userId, actorLabel: by.email, action: "lead.restore", entityType: "lead", entityId: leadId });
+}

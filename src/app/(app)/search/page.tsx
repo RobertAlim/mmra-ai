@@ -21,7 +21,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
             })
           : [],
         hasPermission(user, "leads.view") ? db.query.leads.findMany({ where: and(isNull(leads.deletedAt), ilike(leads.title, like)), limit: 20 }) : [],
-        hasPermission(user, "clients.view") ? db.query.clients.findMany({ where: and(isNull(clients.deletedAt), ilike(clients.name, like)), limit: 20 }) : [],
+        hasPermission(user, "clients.view") ? db.query.clients.findMany({ where: and(isNull(clients.deletedAt), or(ilike(clients.name, like), ilike(clients.city, like), ilike(clients.email, like))), limit: 20 }) : [],
       ])
     : [[], [], []];
   const none = projRows.length + leadRows.length + clientRows.length === 0;
@@ -44,7 +44,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
       {clientRows.length > 0 && (
         <div className="card">
           <h2>Clients</h2>
-          <ul className="timeline">{clientRows.map((c) => <li key={c.id}>{c.name} <span className="small muted">{c.city}</span></li>)}</ul>
+          <ul className="timeline">{clientRows.map((c) => <li key={c.id}><Link href={`/clients/${c.id}`}>{c.name}</Link> <span className="small muted">{c.city}</span></li>)}</ul>
         </div>
       )}
     </>
