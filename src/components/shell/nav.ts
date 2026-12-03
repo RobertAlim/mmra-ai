@@ -72,8 +72,10 @@ export const NAV: NavGroup[] = [
     icon: "boxes",
     perm: ["pricing.view"],
     links: [
-      { href: "/cctv/catalog", label: "Items & prices", perm: ["pricing.view"] },
-      { href: "/pricing/suppliers", label: "Suppliers & comparison", perm: ["pricing.view"], phase: 5 },
+      { href: "/pricing/items", label: "Items & prices", perm: ["pricing.view"] },
+      { href: "/pricing/compare", label: "Price comparison", perm: ["pricing.view"] },
+      { href: "/pricing/suppliers", label: "Suppliers", perm: ["pricing.view"] },
+      { href: "/pricing/markups", label: "Markup rules", perm: ["pricing.view"] },
     ],
   },
   {

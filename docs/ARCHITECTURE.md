@@ -86,7 +86,7 @@ erDiagram
 Tables added in later phases (already designed, not yet migrated):
 - **Phase 3 (built)** `site_inspections`, `inspection_areas` (dimensions live on the area), `inspection_drawings`, `camera_locations`, `cable_measurements`, `inspection_equipment`, `power_assessments`, `inspection_attachments`, `inspection_notes`, `inspection_submissions` (conflicts are handled by row versioning + notes instead of a `sync_conflicts` table)
 - **Phase 4 (built)** `technical_reports` (calculations, AI draft and recommendations stored as validated JSON), `technical_bom_items`, `technical_validations`; work queued in the existing `agent_tasks`
-- **Phase 5** `item_categories`, `items`, `suppliers`, `supplier_prices`, `item_price_history` (replace `products`/`pricing_rules`)
+- **Phase 5 (built)** `suppliers`, `supplier_prices` (versioned; one ACTIVE row per item × supplier), `item_price_history` (append-only). `products` is kept as the item master (new columns `standard_cost`, `price_source`, `selected_supplier_price_id`, `selection_outdated`, `notes`) and `pricing_rules` keeps the markups – categories stay a fixed list – so the existing sales flow keeps working
 - **Phases 6–7** `quotations`, `quotation_items`, `quotation_approvals`, `proposals`, `proposal_items`, `proposal_approvals` (today's `proposals` table is renamed/split into quotations)
 
 Conventions: UUID keys; `created_at`/`updated_at` timestamptz; `deleted_at` soft delete on business records;
@@ -144,7 +144,7 @@ these tables end-to-end; Phase 1 creates them.
 | 2 CRM & projects | Clients & contacts (primary contact, history, archive/restore), structured client requirements with missing-info detection, Sales Agent requirement intake → Coordinator handoff, lead→project carry-over, project filters/board, assignment notifications, archive/restore for clients, contacts, projects, leads | **Done** |
 | 3 Site inspection | Mobile inspection editor (areas, floor-plan sketching, photo annotation, cable measurements with per-camera/area/building/type totals and roll-based purchase quantities, equipment, storage and power calculators with shown formulas), R2 direct uploads incl. voice notes, offline autosave + upload queue + conflict resolution, submit / return-for-revision, printable report | **Done** |
 | 4 Technical Agent | Durable agent task queue; Technical Agent analysis of the submitted inspection snapshot (text + photos) with output checked against the inspection; deterministic design calculators (cameras, recorder channels, storage + HDD/RAID options, switch ports, PoE budget, long copper runs, UPS); technical BOM without prices, labelled by source; supervisor design inputs & BOM editing; checklist validation; return / re-run | **Done** |
-| 5 Pricing & suppliers | Spreadsheet-style items, suppliers, supplier prices, comparison, price history, snapshots | Planned |
+| 5 Pricing & suppliers | Spreadsheet-style item master (inline edit, paste from Excel, CSV export), suppliers, versioned supplier prices with bulk paste, side-by-side comparison, owner-only price selection (incl. explicit “lowest valid price”), append-only price & markup history; quotations keep their own price snapshot | **Done** |
 | 6 Quotation Agent | BOM → prices → markup → quotation, missing-price flags, discount escalation, owner approval | Planned |
 | 7 Proposal Agent | Proposal templates, PDF generation, archive, final approval | Planned |
 | 8 Multi-agent integration | Coordinator orchestration over agent_tasks/agent_messages, monitoring, notifications | Planned |
@@ -224,6 +224,16 @@ arithmetic, pricing, quantities, validation or status changes.
 - **BOM.** Quantities and specifications only. Each line shows its source: technician data, calculated, AI suggestion – verify, or supervisor; edited lines are flagged and survive recalculation. Optimistic versioning prevents two reviewers overwriting each other.
 - **Validation.** Requires `technical.validate` and a completed six-item checklist. It freezes a BOM snapshot in `technical_validations`, sets the inspection to Validated, notifies the owner/admin that the project is ready for quotation, and sends a handoff message to the Quotation Agent (Phase 6). Return-to-technician supersedes the draft and reopens the inspection; re-run creates a new revision.
 - Migration `0003_phase4_technical_assessment` only adds tables.
+
+## 7d. Phase 5 notes – pricing & suppliers
+
+- **Price in use.** `products.supplier_cost` is the effective unit cost the pricing engine reads. It changes only through an owner action (`pricing.manage`): editing the standard cost of an item priced at standard cost, choosing a supplier price, “use lowest valid price for ticked items”, or updating the supplier price an item already uses. Every change writes `item_price_history` (who, when, old → new, why).
+- **Supplier prices** (`suppliers.manage`) never change an item's price by themselves. A changed price archives the previous row. If a price that an item uses is changed by someone without `pricing.manage`, withdrawn, or its supplier is archived, the item is flagged *needs re-selection* and keeps its old price until the owner decides.
+- **Validity.** Quotes past their “valid until” date (company timezone) are shown as expired, are skipped by “lowest valid price”, and need confirmation before being chosen on the item page.
+- **Grid.** Paste order: SKU · Name · Category · Brand · Unit · Standard cost · Notes · Specifications. Only changed rows are saved, in one transaction; SKUs are unique (case-insensitive).
+- **Snapshots.** Quotation lines store unit cost and price at creation, so later price changes never alter issued quotations (test-covered).
+- **Migration** `0004_phase5_pricing_suppliers` adds the tables and converts existing products: each distinct supplier name becomes a supplier with a price; approved costs stay in use (as the supplier price, or as standard cost when no supplier was named); unapproved costs are kept as supplier prices but not selected.
+- The old Products & Pricing page (`/cctv/catalog`) redirects to Items; markups moved to Pricing → Markup rules.
 
 ## 8. Changes to rules from the first implementation (please confirm)
 

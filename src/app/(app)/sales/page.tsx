@@ -34,7 +34,7 @@ export default async function SalesOverview({ searchParams }: { searchParams: Pr
       <Flash sp={sp} />
       {!pricing.ok && (
         <div className="notice">
-          Proposal generation is blocked until pricing is configured: {pricing.missing.join("; ")}. <Link href="/cctv/catalog">Products & pricing →</Link>
+          Proposal generation is blocked until pricing is configured: {pricing.missing.join("; ")}. <Link href="/pricing/items">Products & pricing →</Link>
         </div>
       )}
       <div className="grid g6" style={{ marginBottom: 16 }}>

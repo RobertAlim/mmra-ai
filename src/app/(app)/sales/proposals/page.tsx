@@ -15,7 +15,7 @@ export default async function ProposalsPage({ searchParams }: { searchParams: Pr
     <>
       <PageHeader title="Proposals & Quotations" sub="Prepared by the Proposal Agent with the Technical Agent, priced from approved supplier prices and company rules" />
       <Flash sp={sp} />
-      {!ready.ok && <div className="notice">Pricing not ready: {ready.missing.join("; ")}. <Link href="/cctv/catalog">Configure →</Link></div>}
+      {!ready.ok && <div className="notice">Pricing not ready: {ready.missing.join("; ")}. <Link href="/pricing/items">Configure →</Link></div>}
       <div className="card">
         {rows.length === 0 ? <Empty>No proposals yet. Generate one from a lead whose CCTV requirements are complete.</Empty> : (
           <table>

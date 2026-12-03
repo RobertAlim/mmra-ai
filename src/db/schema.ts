@@ -10,6 +10,7 @@
  *                     cable_measurements, inspection_equipment, power_assessments,
  *                     inspection_attachments, inspection_notes, inspection_submissions   (Phase 3)
  *   TECHNICAL         technical_reports, technical_bom_items, technical_validations   (Phase 4)
+ *   PRICING           products (item master), pricing_rules, suppliers, supplier_prices, item_price_history (Phase 5)
  *   AI AGENTS         ai_agents, agent_tasks, agent_executions, agent_messages, agent_usage_logs,
  *                     model_prices, research_cache
  * Carried over from the Sales & Marketing module (refactored in later phases)
@@ -22,7 +23,7 @@
  * on business records, numeric(14,2) for money (mapped to JS numbers), JSON stored as text
  * and validated in the service layer. Allowed enum values live in src/lib/constants.ts.
  */
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   boolean,
   doublePrecision,
@@ -827,8 +828,15 @@ export const products = pgTable("products", {
   specs: text("specs").notNull().default(""),
   unit: text("unit").notNull().default("pc"),
   supplierName: text("supplier_name").notNull().default(""),
+  /** Effective unit cost used by the pricing engine (= the owner-selected supplier price or standard cost). */
   supplierCost: money("supplier_cost"),
   costApproved: boolean("cost_approved").notNull().default(false),
+  // Phase 5 item master fields
+  standardCost: money("standard_cost"),
+  priceSource: text("price_source").notNull().default(""), // "" | STANDARD | SUPPLIER
+  selectedSupplierPriceId: uuid("selected_supplier_price_id"),
+  selectionOutdated: boolean("selection_outdated").notNull().default(false),
+  notes: text("notes").notNull().default(""),
   costApprovedAt: ts("cost_approved_at"),
   costApprovedBy: text("cost_approved_by"),
   active: boolean("active").notNull().default(true),
@@ -843,6 +851,74 @@ export const pricingRules = pgTable("pricing_rules", {
   markupPct: pctCol("markup_pct").notNull(),
   updatedAt: updatedAt(),
 });
+
+// ───────────────────────────── SUPPLIERS & PRICE HISTORY (Phase 5) ─────────────────────────────
+// `products` is the item master. Supplier prices are versioned (a change archives the old row);
+// item_price_history is append-only. Quotations keep their own price snapshot.
+
+export const suppliers = pgTable(
+  "suppliers",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    contactPerson: text("contact_person").notNull().default(""),
+    phone: text("phone").notNull().default(""),
+    email: text("email").notNull().default(""),
+    address: text("address").notNull().default(""),
+    tin: text("tin").notNull().default(""),
+    paymentTerms: text("payment_terms").notNull().default(""),
+    leadTimeDays: integer("lead_time_days"),
+    notes: text("notes").notNull().default(""),
+    active: boolean("active").notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: deletedAt(),
+  },
+  (t) => [uniqueIndex("suppliers_name_lower_idx").on(sql`lower(${t.name})`)],
+);
+
+export const supplierPrices = pgTable(
+  "supplier_prices",
+  {
+    id: id(),
+    productId: uuid("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
+    supplierId: uuid("supplier_id").notNull().references(() => suppliers.id, { onDelete: "cascade" }),
+    unitCost: money("unit_cost").notNull(),
+    currency: text("currency").notNull().default("PHP"),
+    minQty: qty("min_qty"),
+    leadTimeDays: integer("lead_time_days"),
+    validUntil: text("valid_until").notNull().default(""), // YYYY-MM-DD, "" = open
+    quoteRef: text("quote_ref").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    status: text("status").notNull().default("ACTIVE"), // ACTIVE | ARCHIVED
+    createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    archivedAt: ts("archived_at"),
+  },
+  (t) => [
+    index("supplier_prices_product_idx").on(t.productId),
+    index("supplier_prices_supplier_idx").on(t.supplierId),
+    uniqueIndex("supplier_prices_active_idx").on(t.productId, t.supplierId).where(sql`${t.status} = 'ACTIVE'`),
+  ],
+);
+
+export const itemPriceHistory = pgTable(
+  "item_price_history",
+  {
+    id: id(),
+    productId: uuid("product_id").references(() => products.id, { onDelete: "set null" }),
+    category: text("category"), // for markup changes
+    kind: text("kind").notNull(), // STANDARD_COST | SUPPLIER_PRICE | SELECTION | EFFECTIVE_COST | MARKUP
+    supplierId: uuid("supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
+    oldValue: money("old_value"),
+    newValue: money("new_value"),
+    detail: text("detail").notNull().default(""),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    userLabel: text("user_label").notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (t) => [index("item_price_history_product_idx").on(t.productId, t.createdAt)],
+);
 
 // ───────────────────────────── SALES & MARKETING ─────────────────────────────
 
@@ -1098,6 +1174,11 @@ export const technicalReportsRelations = relations(technicalReports, ({ one, man
 }));
 export const technicalBomItemsRelations = relations(technicalBomItems, ({ one }) => ({ report: one(technicalReports, { fields: [technicalBomItems.reportId], references: [technicalReports.id] }) }));
 export const technicalValidationsRelations = relations(technicalValidations, ({ one }) => ({ report: one(technicalReports, { fields: [technicalValidations.reportId], references: [technicalReports.id] }) }));
+export const suppliersRelations = relations(suppliers, ({ many }) => ({ prices: many(supplierPrices) }));
+export const supplierPricesRelations = relations(supplierPrices, ({ one }) => ({
+  product: one(products, { fields: [supplierPrices.productId], references: [products.id] }),
+  supplier: one(suppliers, { fields: [supplierPrices.supplierId], references: [suppliers.id] }),
+}));
 export const projectsRelations = relations(projects, ({ one, many }) => ({
   client: one(clients, { fields: [projects.clientId], references: [clients.id] }),
   lead: one(leads, { fields: [projects.leadId], references: [leads.id] }),
