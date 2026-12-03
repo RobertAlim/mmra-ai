@@ -22,6 +22,8 @@ import { aiConfigured } from "@/lib/ai/provider";
 import { enforceRoute, hasPermission } from "@/lib/auth";
 import { projectRequirementsView } from "@/lib/project-requirements";
 import { ESTABLISHMENT_TYPES, MANUAL_PROJECT_STATUSES, PROJECT_STATUS, PROJECT_STATUSES } from "@/lib/projects";
+import { INSPECTION_STATUS } from "@/lib/inspections/model";
+import { inspectionsForProject } from "@/lib/inspections/service";
 import { usersWithRole } from "@/lib/users";
 import { fmtDate, money } from "@/lib/util";
 
@@ -56,7 +58,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const canAssign = hasPermission(user, "projects.assign") && !p.deletedAt;
   const canRequirements = hasPermission(user, "projects.manage", "leads.manage") && !p.deletedAt;
   const seeMoney = hasPermission(user, "quotations.view");
-  const [acts, taskList, quotes, techs, sales, clientList, contacts, reqView] = await Promise.all([
+  const canInspections = hasPermission(user, "inspections.view", "inspections.manage", "inspections.edit_assigned");
+  const canStartInspection =
+    !p.deletedAt && !["IN_PROGRESS", "COMPLETED", "CANCELLED"].includes(p.status) && (hasPermission(user, "inspections.manage") || (hasPermission(user, "inspections.edit_assigned") && p.assignedTechnicianId === user.id));
+  const [acts, taskList, quotes, techs, sales, clientList, contacts, reqView, inspections] = await Promise.all([
     db.query.projectActivities.findMany({ where: eq(projectActivities.projectId, id), orderBy: desc(projectActivities.createdAt), limit: 100 }),
     db.query.tasks.findMany({ where: eq(tasks.projectId, id), orderBy: asc(tasks.dueAt) }),
     seeMoney && p.leadId ? db.query.proposals.findMany({ where: eq(proposals.leadId, p.leadId), orderBy: desc(proposals.createdAt) }) : Promise.resolve([]),
@@ -65,6 +70,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     editable ? db.query.clients.findMany({ where: isNull(clients.deletedAt), orderBy: asc(clients.name), limit: 500 }) : Promise.resolve([]),
     p.clientId ? db.query.clientContacts.findMany({ where: and(eq(clientContacts.clientId, p.clientId), isNull(clientContacts.deletedAt)), orderBy: desc(clientContacts.isPrimary) }) : Promise.resolve([]),
     projectRequirementsView(p.id),
+    canInspections ? inspectionsForProject(user, p.id) : Promise.resolve([]),
   ]);
   const { req, missing } = reqView;
   const status = PROJECT_STATUS[p.status];
@@ -99,6 +105,36 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         </ol>
         {p.executionAuthorizedAt && <p className="small" style={{ marginTop: 8 }}>Execution authorized by {p.executionAuthorizedBy} on {fmtDate(p.executionAuthorizedAt)}.</p>}
       </div>
+
+      {canInspections && (
+        <div className="card">
+          <div className="row between">
+            <h2 style={{ margin: 0 }}>Site inspections</h2>
+            {canStartInspection && <Link className="btn small" href={`/inspections/new?project=${p.id}`}>Start inspection</Link>}
+          </div>
+          {inspections.length === 0 ? (
+            <p className="muted small" style={{ marginTop: 8 }}>No inspection yet.</p>
+          ) : (
+            <div className="mt-2 overflow-x-auto">
+              <table>
+                <thead><tr><th>Inspection</th><th>Type</th><th>Date</th><th>Technician</th><th>Status</th><th>Updated</th></tr></thead>
+                <tbody>
+                  {inspections.map((i) => (
+                    <tr key={i.id}>
+                      <td><Link href={`/inspections/${i.id}`}><b>{i.code}</b></Link></td>
+                      <td className="small">{i.inspectionType.toLowerCase()}</td>
+                      <td className="small">{i.inspectionDate || "—"}</td>
+                      <td className="small">{i.technician?.name ?? "—"}</td>
+                      <td><span className={`badge ${INSPECTION_STATUS[i.status]?.tone ?? ""}`}>{INSPECTION_STATUS[i.status]?.label ?? i.status}</span></td>
+                      <td className="small muted">{fmtDate(i.updatedAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Client requirements */}
       <div className="card">

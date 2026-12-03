@@ -79,7 +79,7 @@ test("dashboard figures compute from live records", async () => {
   const { dashboardData } = await import("../src/lib/dashboard");
   const d = await dashboardData();
   assert.equal(d.pipelineTotal, 2);
-  assert.equal(d.kpis.siteInspections, 1);
+  assert.equal(d.kpis.siteInspections, 0); // Phase 3: counts inspection records (none created here), not project stages
   assert.equal(d.activity.length, 7);
   assert.ok(d.activity[6].value >= 3);
 });

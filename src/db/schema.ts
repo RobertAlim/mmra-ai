@@ -6,6 +6,9 @@
  *   USER MANAGEMENT   users, roles, permissions, role_permissions, user_roles, sessions, rate_limits
  *   CRM & PROJECTS    clients, client_contacts, client_activities, leads, lead_activities, projects, project_activities
  *   SYSTEM CONTROL    approvals, notifications, audit_logs, system_settings, reports, tasks
+ *   SITE INSPECTIONS  site_inspections, inspection_areas, inspection_drawings, camera_locations,
+ *                     cable_measurements, inspection_equipment, power_assessments,
+ *                     inspection_attachments, inspection_notes, inspection_submissions   (Phase 3)
  *   AI AGENTS         ai_agents, agent_tasks, agent_executions, agent_messages, agent_usage_logs,
  *                     model_prices, research_cache
  * Carried over from the Sales & Marketing module (refactored in later phases)
@@ -539,6 +542,208 @@ export const approvals = pgTable(
   (t) => [index("approvals_status_idx").on(t.status, t.type), index("approvals_entity_idx").on(t.entityType, t.entityId)],
 );
 
+// ───────────────────────────── SITE INSPECTIONS (Phase 3) ─────────────────────────────
+// The editable inspection is saved as one document (optimistic concurrency via `version`) and stored
+// normalized below so later phases (technical analysis, BOM) can query areas, cables and cameras.
+// Every measurement is entered by a person; measurement_source records where it came from.
+
+export const siteInspections = pgTable(
+  "site_inspections",
+  {
+    id: id(),
+    code: text("code").notNull().unique(), // INS-2026-0001
+    projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "restrict" }),
+    inspectionType: text("inspection_type").notNull().default("PHYSICAL"), // PHYSICAL | REMOTE
+    inspectionDate: text("inspection_date").notNull().default(""), // YYYY-MM-DD
+    category: text("category").notNull().default("NEW_INSTALLATION"),
+    status: text("status").notNull().default("DRAFT"),
+    statusChangedAt: ts("status_changed_at").notNull().defaultNow(),
+    assignedTechnicianId: uuid("assigned_technician_id").references(() => users.id, { onDelete: "set null" }),
+    notes: text("notes").notNull().default(""),
+    internetAvailable: boolean("internet_available"),
+    internetNotes: text("internet_notes").notNull().default(""),
+    equipmentLocation: text("equipment_location").notNull().default(""),
+    storageProfiles: text("storage_profiles").notNull().default("[]"), // JSON StorageProfile[]
+    version: integer("version").notNull().default(1),
+    lastSavedById: uuid("last_saved_by_id").references(() => users.id, { onDelete: "set null" }),
+    submittedAt: ts("submitted_at"),
+    submittedById: uuid("submitted_by_id").references(() => users.id, { onDelete: "set null" }),
+    returnedAt: ts("returned_at"),
+    returnInstructions: text("return_instructions").notNull().default(""),
+    createdBy: text("created_by").notNull().default("system"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: deletedAt(),
+  },
+  (t) => [index("inspections_project_idx").on(t.projectId), index("inspections_status_idx").on(t.status), index("inspections_tech_idx").on(t.assignedTechnicianId)],
+);
+
+export const inspectionAreas = pgTable(
+  "inspection_areas",
+  {
+    id: uuid("id").primaryKey(), // generated on the device so offline edits keep stable ids
+    inspectionId: uuid("inspection_id").notNull().references(() => siteInspections.id, { onDelete: "cascade" }),
+    name: text("name").notNull().default(""),
+    building: text("building").notNull().default(""),
+    floor: text("floor").notNull().default(""),
+    areaType: text("area_type").notNull().default("INDOOR"), // INDOOR | OUTDOOR
+    lengthM: qty("length_m"),
+    widthM: qty("width_m"),
+    heightM: qty("height_m"),
+    plannedCameras: integer("planned_cameras"),
+    description: text("description").notNull().default(""),
+    observations: text("observations").notNull().default(""),
+    measurementSource: text("measurement_source").notNull().default(""), // TECHNICIAN_MEASURED | FROM_DRAWING | CLIENT_PROVIDED | REMOTE_REPORTED
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("inspection_areas_insp_idx").on(t.inspectionId)],
+);
+
+export const inspectionDrawings = pgTable(
+  "inspection_drawings",
+  {
+    id: uuid("id").primaryKey(),
+    inspectionId: uuid("inspection_id").notNull().references(() => siteInspections.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().default("FLOORPLAN"), // FLOORPLAN | ANNOTATION
+    title: text("title").notNull().default(""),
+    areaId: uuid("area_id").references(() => inspectionAreas.id, { onDelete: "set null" }),
+    // Annotations reference the original upload; the image itself is never modified.
+    backgroundAttachmentId: uuid("background_attachment_id"),
+    width: integer("width").notNull().default(1000),
+    height: integer("height").notNull().default(700),
+    pxPerMeter: doublePrecision("px_per_meter"),
+    data: text("data").notNull().default("[]"), // JSON Shape[]
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("inspection_drawings_insp_idx").on(t.inspectionId)],
+);
+
+/** Derived from camera symbols on drawings at every save (read model for Phase 4). */
+export const cameraLocations = pgTable(
+  "camera_locations",
+  {
+    id: id(),
+    inspectionId: uuid("inspection_id").notNull().references(() => siteInspections.id, { onDelete: "cascade" }),
+    drawingId: uuid("drawing_id").notNull().references(() => inspectionDrawings.id, { onDelete: "cascade" }),
+    shapeId: text("shape_id").notNull(),
+    areaId: uuid("area_id").references(() => inspectionAreas.id, { onDelete: "set null" }),
+    label: text("label").notNull().default(""),
+    cameraType: text("camera_type").notNull().default(""),
+    x: doublePrecision("x").notNull(),
+    y: doublePrecision("y").notNull(),
+    rotation: doublePrecision("rotation").notNull().default(0),
+    fov: doublePrecision("fov"),
+    notes: text("notes").notNull().default(""),
+  },
+  (t) => [index("camera_locations_insp_idx").on(t.inspectionId)],
+);
+
+export const cableMeasurements = pgTable(
+  "cable_measurements",
+  {
+    id: uuid("id").primaryKey(),
+    inspectionId: uuid("inspection_id").notNull().references(() => siteInspections.id, { onDelete: "cascade" }),
+    cameraLabel: text("camera_label").notNull().default(""),
+    areaId: uuid("area_id").references(() => inspectionAreas.id, { onDelete: "set null" }),
+    startPoint: text("start_point").notNull().default(""),
+    destination: text("destination").notNull().default(""),
+    cableType: text("cable_type").notNull().default(""),
+    measuredM: qty("measured_m"), // horizontal run measured by the technician
+    verticalM: qty("vertical_m"),
+    serviceLoopM: qty("service_loop_m"),
+    additionalM: qty("additional_m"),
+    conduitRequired: boolean("conduit_required").notNull().default(false),
+    source: text("source").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("cable_measurements_insp_idx").on(t.inspectionId)],
+);
+
+export const inspectionEquipment = pgTable(
+  "inspection_equipment",
+  {
+    id: uuid("id").primaryKey(),
+    inspectionId: uuid("inspection_id").notNull().references(() => siteInspections.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("PROPOSED"), // EXISTING | PROPOSED
+    category: text("category").notNull().default("CAMERA"),
+    cameraType: text("camera_type").notNull().default(""),
+    resolution: text("resolution").notNull().default(""),
+    placement: text("placement").notNull().default(""), // INDOOR | OUTDOOR
+    nightVision: boolean("night_vision"),
+    poe: boolean("poe"),
+    quantity: integer("quantity").notNull().default(1),
+    location: text("location").notNull().default(""),
+    condition: text("condition").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("inspection_equipment_insp_idx").on(t.inspectionId)],
+);
+
+export const powerAssessments = pgTable("power_assessments", {
+  inspectionId: uuid("inspection_id").primaryKey().references(() => siteInspections.id, { onDelete: "cascade" }),
+  items: text("items").notNull().default("[]"), // JSON PowerItem[] (device, quantity, watts from datasheet)
+  backupMinutes: integer("backup_minutes"),
+  upsRequired: boolean("ups_required"),
+  electricalSupply: text("electrical_supply").notNull().default(""),
+  outletAvailability: text("outlet_availability").notNull().default(""),
+  distributionNotes: text("distribution_notes").notNull().default(""),
+  powerFactor: doublePrecision("power_factor"),
+  batteryVoltage: doublePrecision("battery_voltage"),
+  updatedAt: updatedAt(),
+});
+
+export const inspectionAttachments = pgTable(
+  "inspection_attachments",
+  {
+    id: id(),
+    inspectionId: uuid("inspection_id").notNull().references(() => siteInspections.id, { onDelete: "cascade" }),
+    areaId: uuid("area_id").references(() => inspectionAreas.id, { onDelete: "set null" }),
+    kind: text("kind").notNull(), // image | video | pdf | audio
+    r2Key: text("r2_key").notNull().unique(),
+    fileName: text("file_name").notNull(),
+    contentType: text("content_type").notNull(),
+    size: integer("size").notNull(),
+    caption: text("caption").notNull().default(""),
+    status: text("status").notNull().default("PENDING"), // PENDING | UPLOADED
+    clientRef: text("client_ref"), // device-side queue id, makes retries idempotent
+    uploadedById: uuid("uploaded_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    deletedAt: deletedAt(),
+  },
+  (t) => [index("inspection_attachments_insp_idx").on(t.inspectionId), uniqueIndex("inspection_attachments_ref_idx").on(t.inspectionId, t.clientRef)],
+);
+
+/** Append-only notes / review comments on an inspection. */
+export const inspectionNotes = pgTable(
+  "inspection_notes",
+  {
+    id: id(),
+    inspectionId: uuid("inspection_id").notNull().references(() => siteInspections.id, { onDelete: "cascade" }),
+    type: text("type").notNull().default("NOTE"), // NOTE | STATUS | RETURN | SUBMIT | CONFLICT
+    content: text("content").notNull(),
+    authorId: uuid("author_id").references(() => users.id, { onDelete: "set null" }),
+    authorLabel: text("author_label").notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (t) => [index("inspection_notes_insp_idx").on(t.inspectionId)],
+);
+
+/** Immutable snapshot of the document at every submission (input for Phase 4 analysis). */
+export const inspectionSubmissions = pgTable(
+  "inspection_submissions",
+  {
+    id: id(),
+    inspectionId: uuid("inspection_id").notNull().references(() => siteInspections.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    snapshot: text("snapshot").notNull(),
+    submittedById: uuid("submitted_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("inspection_submissions_insp_idx").on(t.inspectionId)],
+);
+
 // ───────────────────────────── PRICING (interim, replaced in Phase 5) ─────────────────────────────
 
 export const products = pgTable("products", {
@@ -747,6 +952,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   sessions: many(sessions),
   techProjects: many(projects, { relationName: "projectTechnician" }),
   salesProjects: many(projects, { relationName: "projectSales" }),
+  inspections: many(siteInspections, { relationName: "inspectionTechnician" }),
 }));
 export const rolesRelations = relations(roles, ({ many }) => ({ rolePermissions: many(rolePermissions), userRoles: many(userRoles) }));
 export const rolePermissionsRelations = relations(rolePermissions, ({ one }) => ({
@@ -793,6 +999,24 @@ export const proposalItemsRelations = relations(proposalItems, ({ one }) => ({
   product: one(products, { fields: [proposalItems.productId], references: [products.id] }),
 }));
 export const projectHandoffsRelations = relations(projectHandoffs, ({ one }) => ({ lead: one(leads, { fields: [projectHandoffs.leadId], references: [leads.id] }) }));
+export const siteInspectionsRelations = relations(siteInspections, ({ one, many }) => ({
+  project: one(projects, { fields: [siteInspections.projectId], references: [projects.id] }),
+  technician: one(users, { fields: [siteInspections.assignedTechnicianId], references: [users.id], relationName: "inspectionTechnician" }),
+  areas: many(inspectionAreas),
+  drawings: many(inspectionDrawings),
+  cables: many(cableMeasurements),
+  equipment: many(inspectionEquipment),
+  attachments: many(inspectionAttachments),
+  notes: many(inspectionNotes),
+  cameras: many(cameraLocations),
+}));
+export const inspectionAreasRelations = relations(inspectionAreas, ({ one }) => ({ inspection: one(siteInspections, { fields: [inspectionAreas.inspectionId], references: [siteInspections.id] }) }));
+export const inspectionDrawingsRelations = relations(inspectionDrawings, ({ one }) => ({ inspection: one(siteInspections, { fields: [inspectionDrawings.inspectionId], references: [siteInspections.id] }) }));
+export const cableMeasurementsRelations = relations(cableMeasurements, ({ one }) => ({ inspection: one(siteInspections, { fields: [cableMeasurements.inspectionId], references: [siteInspections.id] }) }));
+export const inspectionEquipmentRelations = relations(inspectionEquipment, ({ one }) => ({ inspection: one(siteInspections, { fields: [inspectionEquipment.inspectionId], references: [siteInspections.id] }) }));
+export const inspectionAttachmentsRelations = relations(inspectionAttachments, ({ one }) => ({ inspection: one(siteInspections, { fields: [inspectionAttachments.inspectionId], references: [siteInspections.id] }) }));
+export const inspectionNotesRelations = relations(inspectionNotes, ({ one }) => ({ inspection: one(siteInspections, { fields: [inspectionNotes.inspectionId], references: [siteInspections.id] }) }));
+export const cameraLocationsRelations = relations(cameraLocations, ({ one }) => ({ inspection: one(siteInspections, { fields: [cameraLocations.inspectionId], references: [siteInspections.id] }) }));
 export const projectsRelations = relations(projects, ({ one, many }) => ({
   client: one(clients, { fields: [projects.clientId], references: [clients.id] }),
   lead: one(leads, { fields: [projects.leadId], references: [leads.id] }),
@@ -802,6 +1026,7 @@ export const projectsRelations = relations(projects, ({ one, many }) => ({
   siteContact: one(clientContacts, { fields: [projects.siteContactId], references: [clientContacts.id] }),
   activities: many(projectActivities),
   tasks: many(tasks),
+  inspections: many(siteInspections),
 }));
 export const projectActivitiesRelations = relations(projectActivities, ({ one }) => ({
   project: one(projects, { fields: [projectActivities.projectId], references: [projects.id] }),

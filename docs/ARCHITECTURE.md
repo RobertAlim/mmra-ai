@@ -84,7 +84,7 @@ erDiagram
 ```
 
 Tables added in later phases (already designed, not yet migrated):
-- **Phase 3** `site_inspections`, `inspection_areas`, `area_measurements`, `inspection_drawings`, `camera_locations`, `cable_measurements`, `inspection_equipment`, `power_assessments`, `inspection_attachments`, `inspection_notes`, `sync_conflicts`
+- **Phase 3 (built)** `site_inspections`, `inspection_areas` (dimensions live on the area), `inspection_drawings`, `camera_locations`, `cable_measurements`, `inspection_equipment`, `power_assessments`, `inspection_attachments`, `inspection_notes`, `inspection_submissions` (conflicts are handled by row versioning + notes instead of a `sync_conflicts` table)
 - **Phase 4** `technical_reports`, `technical_recommendations`, `technical_bom`, `technical_bom_items`, `technical_validations`
 - **Phase 5** `item_categories`, `items`, `suppliers`, `supplier_prices`, `item_price_history` (replace `products`/`pricing_rules`)
 - **Phases 6–7** `quotations`, `quotation_items`, `quotation_approvals`, `proposals`, `proposal_items`, `proposal_approvals` (today's `proposals` table is renamed/split into quotations)
@@ -142,7 +142,7 @@ these tables end-to-end; Phase 1 creates them.
 |---|---|---|
 | 1 Foundation | Next.js 16, PostgreSQL/Neon + migrations, secure auth, 6 roles with RBAC, layout & dashboard redesign, core schema, audit log, test suite; Brevo email, R2 storage path | **Done** |
 | 2 CRM & projects | Clients & contacts (primary contact, history, archive/restore), structured client requirements with missing-info detection, Sales Agent requirement intake → Coordinator handoff, lead→project carry-over, project filters/board, assignment notifications, archive/restore for clients, contacts, projects, leads | **Done** |
-| 3 Site inspection | Mobile forms, areas, 2D drawing, image annotation, cable measurement, equipment/storage/power, R2 uploads, offline sync, submission statuses | Planned |
+| 3 Site inspection | Mobile inspection editor (areas, floor-plan sketching, photo annotation, cable measurements with per-camera/area/building/type totals and roll-based purchase quantities, equipment, storage and power calculators with shown formulas), R2 direct uploads incl. voice notes, offline autosave + upload queue + conflict resolution, submit / return-for-revision, printable report | **Done** |
 | 4 Technical Agent | Inspection analysis (vision), storage/bandwidth/PoE/power calculators, reports, BOM, supervisor validation | Planned |
 | 5 Pricing & suppliers | Spreadsheet-style items, suppliers, supplier prices, comparison, price history, snapshots | Planned |
 | 6 Quotation Agent | BOM → prices → markup → quotation, missing-price flags, discount escalation, owner approval | Planned |
@@ -202,6 +202,18 @@ arithmetic, pricing, quantities, validation or status changes.
 - **Archiving:** clients, contacts, projects and leads are soft-deleted (`deleted_at`) and restorable. Clients with authorized/in-progress projects, projects that are authorized/in progress, and leads in approval stages cannot be archived.
 - **Assignments** notify the assigned technician / sales owner in-app (targeted notifications) and are audited.
 - Migration `0001_phase2_crm_projects` is additive (new `client_activities` table and nullable/defaulted columns) – safe on existing data.
+
+## 7b. Phase 3 notes – site inspections
+
+- **One document, normalized storage.** The editor works on a single JSON document (validated by zod in `src/lib/inspections/model.ts`, shared by browser and server). Saving writes it into the normalized tables in one transaction. Child rows use ids generated on the device so offline edits keep stable identities.
+- **Optimistic concurrency.** `site_inspections.version` increments on every save. A save based on an older version returns HTTP 409 with the server copy – nothing is overwritten. The user chooses “keep mine” (forced save, recorded as a CONFLICT note and `inspection.force_save` audit entry) or “use server” (the device copy is downloaded as a JSON file first).
+- **Offline.** Every change is written to IndexedDB immediately and synced after a short pause; the status bar shows saved / pending / offline / conflict / error. Files are stored on the device and uploaded directly to R2 through short-lived signed URLs, then confirmed by a HEAD check of size; they leave the device only after confirmation. A service worker (`public/sw.js`) caches build assets and inspection pages so an inspection opened before can be reopened without signal; the sign-in page clears cached pages for shared devices.
+- **No invented data.** All lengths, wattages and bitrates are entered by people. Sketch lengths are labelled “≈” and are never treated as measurements. Each area and cable row records its measurement source. Calculations (cable totals, purchase rounding, storage TB, bandwidth, UPS VA, battery Wh/Ah) show their formulas; constants (roll lengths, waste %, power factor, inverter efficiency, headroom, battery voltage) are set in Settings → Inspections.
+- **Statuses.** Draft → In progress (first save) → Submitted (deterministic completeness check, immutable snapshot in `inspection_submissions`) → Returned for revision (Technical Supervisor, with instructions) → editable again. *AI analysis*, *For technical validation* and *Validated* are reserved for Phase 4; nothing in Phase 3 can validate an inspection.
+- **Access.** Technicians see and edit only inspections assigned to them, and may start inspections only on projects assigned to them. Inspection screens and the report contain no pricing.
+- **Files.** Stored under `assets/{dev|prod}/mmra/cctv/projects/<project code>/inspections/<inspection code>/{photos|videos|documents|voice-notes}/`. Downloads go through a permission-checked redirect to a 5-minute signed URL; removal is a soft delete (object kept for audit).
+- **Project link.** Starting an inspection moves a project in *Planning* to *Site Inspection*. The dashboard KPI now counts inspection records that are not yet validated.
+- Migration `0002_phase3_site_inspections` only adds tables – safe on existing data.
 
 ## 8. Changes to rules from the first implementation (please confirm)
 

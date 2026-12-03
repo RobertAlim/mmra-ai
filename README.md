@@ -74,6 +74,14 @@ Webhooks need a public HTTPS `APP_URL`, either a deployed server or a tunnel.
 
 **File storage (Cloudflare R2):** set `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` and `R2_ENV` (`dev` or `prod`). Every file is stored under `assets/{dev|prod}/mmra/cctv/…`; the app cannot write outside that path. Settings → Company shows the active email driver and storage path.
 
+**R2 CORS (needed for inspection uploads from phones):** inspection files are uploaded by the browser directly to R2. In Cloudflare → R2 → your bucket → Settings → CORS policy, allow your app origin(s):
+
+```json
+[{ "AllowedOrigins": ["https://your-app.vercel.app", "http://localhost:3000"], "AllowedMethods": ["PUT", "GET", "HEAD"], "AllowedHeaders": ["content-type"], "MaxAgeSeconds": 3600 }]
+```
+
+Without it, files stay queued on the device with a “network error” message until CORS is fixed – nothing is lost.
+
 ## 5. How the sales workflow runs
 
 1. **Identify**: leads come in from the inquiry form, website chat, Messenger, SMS and email, or are

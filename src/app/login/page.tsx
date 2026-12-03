@@ -1,11 +1,13 @@
 import { loginAction } from "@/app/actions/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ClearOfflinePages } from "@/components/inspections/ClearOfflinePages";
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams;
   return (
     <div className="grid min-h-screen lg:grid-cols-[1.1fr_1fr]">
+      <ClearOfflinePages />
       <div className="relative hidden flex-col justify-between overflow-hidden bg-[#121412] bg-[radial-gradient(600px_400px_at_10%_0%,rgba(132,204,22,0.25),transparent)] p-10 text-white lg:flex">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/brand/mmra-logo.svg" alt="MMRA IT Solutions" className="h-14 w-auto self-start" />

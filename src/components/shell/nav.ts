@@ -37,7 +37,10 @@ export const NAV: NavGroup[] = [
     label: "Site Inspections",
     icon: "clipboard",
     perm: ["inspections.view", "inspections.edit_assigned"],
-    links: [{ href: "/inspections", label: "Inspections", perm: ["inspections.view", "inspections.edit_assigned"], phase: 3 }],
+    links: [
+      { href: "/inspections", label: "Inspections", perm: ["inspections.view", "inspections.edit_assigned"] },
+      { href: "/inspections/new", label: "New inspection", perm: ["inspections.manage", "inspections.edit_assigned"] },
+    ],
   },
   {
     key: "technical",

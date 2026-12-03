@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { systemSettings } from "@/db/schema";
 import type { ModelTier } from "./constants";
+import { DEFAULT_INSPECTION_SETTINGS, type InspectionSettings } from "./inspections/calc";
 
 export type ApprovalMode = "ALWAYS" | "FIRST_CONTACT" | "NEVER";
 
@@ -63,6 +64,8 @@ export interface SettingsShape {
     strongInterestScore: number;
     staleLeadDays: number;
   };
+  /** Site inspection calculation constants (Phase 3). */
+  inspection: InspectionSettings;
 }
 
 export const DEFAULT_SETTINGS: SettingsShape = {
@@ -123,6 +126,7 @@ export const DEFAULT_SETTINGS: SettingsShape = {
   },
   followups: { intervalsDays: [3, 5, 7], maxAttempts: 3, proposalReminderDays: [3, 7], defaultChannel: "EMAIL" },
   sales: { proposalSendRequiresApproval: true, notifyOnStrongInterest: true, strongInterestScore: 70, staleLeadDays: 7 },
+  inspection: DEFAULT_INSPECTION_SETTINGS,
 };
 
 type Key = keyof SettingsShape;
