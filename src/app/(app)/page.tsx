@@ -138,7 +138,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <Kpi icon={Layers} title="Active Projects" value={d.kpis.activeProjects} sub="Ongoing" trend={d.kpis.projectsTrend} href="/projects" />
             <Kpi icon={ClipboardList} tone="orange" title="Site Inspections" value={d.kpis.siteInspections} sub="Not yet validated" href="/inspections" />
             <Kpi icon={Cog} tone="sky" title="Technical Assessments" value={d.kpis.technicalPending} sub="Awaiting validation" href="/technical?status=FOR_VALIDATION" />
-            <Kpi icon={ReceiptText} tone="violet" title="Quotations" value={d.kpis.quotationsPending} sub="For approval" href="/sales/approvals" />
+            <Kpi icon={ReceiptText} tone="violet" title="Quotations" value={d.kpis.quotationsPending} sub="Awaiting owner approval" href="/quotations?status=PENDING_APPROVAL" />
             <Kpi icon={FileSignature} tone="orange" title="Proposals" value={d.kpis.proposalsPending} sub="For approval" href="/approvals" />
           </div>
 

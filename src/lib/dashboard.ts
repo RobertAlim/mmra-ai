@@ -92,7 +92,7 @@ export async function dashboardData(opts: { technicianId?: string } = {}) {
   const aiOk = aiConfigured();
   const systemStatus = !aiOk ? "AI provider key missing" : agentPanel.some((a) => !a.ok) ? "Attention needed" : "All Systems Online";
 
-  const quotationsPending = pendingApprovals.filter((a) => a.type === "PROPOSAL_SEND").length;
+  const quotationsPending = pendingApprovals.filter((a) => a.type === "QUOTATION_APPROVAL" || a.type === "PROPOSAL_SEND" || a.type === "DISCOUNT").length;
   const proposalsPending = pendingApprovals.filter((a) => a.type === "PROPOSAL_RELEASE").length;
 
   return {

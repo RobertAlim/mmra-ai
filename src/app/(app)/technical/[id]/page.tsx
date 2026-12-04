@@ -1,6 +1,7 @@
 import { AlertTriangle, Info, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { generateQuotationAction } from "@/app/actions/quotations";
 import { rerunAnalysisAction, returnReportAction, saveDesignInputsAction, validateReportAction } from "@/app/actions/technical";
 import { PrintButton } from "@/components/PrintButton";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -8,6 +9,7 @@ import { BomEditor } from "@/components/technical/BomEditor";
 import { SOURCE_LABEL } from "@/components/technical/labels";
 import { Field, Flash, PageHeader } from "@/components/ui";
 import { enforceRoute, hasPermission } from "@/lib/auth";
+import { quotationsForProject } from "@/lib/quotations/service";
 import { getSetting } from "@/lib/settings";
 import { BOM_CATEGORIES, VALIDATION_CHECKLIST } from "@/lib/technical/calc";
 import { getReportFor, REPORT_STATUS, TechnicalError } from "@/lib/technical/service";
@@ -26,6 +28,7 @@ export default async function TechnicalReportPage({ params, searchParams }: { pa
   if (!view) notFound();
   const { report: r, items, validations, calc, analysis, inputs, canEdit } = view;
   const tech = await getSetting("technical");
+  const quotes = r.status === "VALIDATED" && hasPermission(user, "quotations.view") ? (await quotationsForProject(r.projectId)).filter((x) => x.technicalReportId === r.id) : [];
   const st = REPORT_STATUS[r.status];
   const warnings = calc?.checks.filter((c) => c.level === "WARNING") ?? [];
   const infos = calc?.checks.filter((c) => c.level === "INFO") ?? [];
@@ -52,6 +55,20 @@ export default async function TechnicalReportPage({ params, searchParams }: { pa
       )}
       {r.status === "VALIDATED" && (
         <div className="flash ok">Validated by {r.validatedBy?.name ?? "—"} on {r.validatedAt ? fmtDate(r.validatedAt) : "—"}. The BOM below is final and ready for quotation.</div>
+      )}
+      {r.status === "VALIDATED" && hasPermission(user, "quotations.view") && (
+        <div className="card no-print row between">
+          <span>
+            <b>Quotation:</b>{" "}
+            {quotes.length ? quotes.map((x) => <Link key={x.id} href={`/quotations/${x.id}`} style={{ marginRight: 8 }}>{x.number} ({x.status.toLowerCase().replace("_", " ")})</Link>) : <span className="muted">not prepared yet – the Quotation Agent picks this up automatically</span>}
+          </span>
+          {hasPermission(user, "quotations.manage") && !quotes.some((x) => ["DRAFT", "PENDING_APPROVAL", "REVISION_REQUESTED"].includes(x.status)) && (
+            <form action={generateQuotationAction}>
+              <input type="hidden" name="reportId" value={r.id} /><input type="hidden" name="back" value={`/technical/${r.id}`} />
+              <SubmitButton className="small">Generate quotation</SubmitButton>
+            </form>
+          )}
+        </div>
       )}
       {r.status === "SUPERSEDED" && <div className="notice">This report has been superseded (inspection returned or analysis re-run). It is kept for history only.</div>}
       {r.status === "FAILED" && <div className="flash error">Analysis failed: {r.aiError}</div>}

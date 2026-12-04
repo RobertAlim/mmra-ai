@@ -55,7 +55,9 @@ export const NAV: NavGroup[] = [
     icon: "dollar",
     perm: ["quotations.view"],
     links: [
-      { href: "/sales/proposals", label: "Quotations", perm: ["quotations.view"] },
+      { href: "/quotations", label: "Quotations", perm: ["quotations.view"] },
+      { href: "/approvals", label: "Approvals", perm: ["approvals.view"] },
+      { href: "/sales/proposals", label: "Legacy sales quotes", perm: ["quotations.view"] },
       { href: "/sales/approvals", label: "Sales approvals", perm: ["approvals.view"] },
     ],
   },

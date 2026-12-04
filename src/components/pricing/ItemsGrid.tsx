@@ -2,7 +2,7 @@
 /**
  * Spreadsheet-style item editor. Edit cells inline, add rows, or paste a block copied from Excel /
  * Google Sheets (tab-separated) starting at any cell. Only changed rows are sent when saving.
- * Paste column order: SKU · Name · Category · Brand · Unit · Standard cost · Notes · Specifications
+ * Paste column order: SKU · Name · Category · Brand · Unit · Pack · Standard cost · Notes · Specifications
  */
 import { Plus, Undo2 } from "lucide-react";
 import Link from "next/link";
@@ -17,6 +17,8 @@ export interface GridItem {
   category: string;
   brand: string;
   unit: string;
+  /** e.g. "305 m" – content of one selling unit, used to convert BOM quantities */
+  pack: string;
   standardCost: number | null;
   notes: string;
   specs: string;
@@ -28,12 +30,22 @@ export interface GridItem {
   supplierCount: number;
 }
 
-const COLS = ["sku", "name", "category", "brand", "unit", "standardCost", "notes", "specs"] as const;
+const COLS = ["sku", "name", "category", "brand", "unit", "pack", "standardCost", "notes", "specs"] as const;
 type Col = (typeof COLS)[number];
 const EDITABLE: Col[] = [...COLS];
 
-const blank = (): GridItem => ({ id: null, sku: "", name: "", category: "OTHER", brand: "", unit: "pc", standardCost: null, notes: "", specs: "", active: true, priceInUse: null, priceSource: "", outdated: false, supplierCount: 0 });
-const key = (r: GridItem) => JSON.stringify([r.sku, r.name, r.category, r.brand, r.unit, r.standardCost, r.notes, r.specs, r.active]);
+const blank = (): GridItem => ({ id: null, sku: "", name: "", category: "OTHER", brand: "", unit: "pc", pack: "", standardCost: null, notes: "", specs: "", active: true, priceInUse: null, priceSource: "", outdated: false, supplierCount: 0 });
+const key = (r: GridItem) => JSON.stringify([r.sku, r.name, r.category, r.brand, r.unit, r.pack.trim(), r.standardCost, r.notes, r.specs, r.active]);
+
+/** "305 m" → { packQty: 305, packUnit: "m" }; "" → none; anything else → "bad". */
+export function parsePack(v: string): { packQty: number | null; packUnit: string } | "bad" {
+  const t = v.trim();
+  if (!t) return { packQty: null, packUnit: "" };
+  const m = t.match(/^([\d.,]+)\s*([A-Za-z]+)$/);
+  if (!m) return "bad";
+  const n = Number(m[1].replace(/,/g, ""));
+  return Number.isFinite(n) && n > 0 ? { packQty: n, packUnit: m[2] } : "bad";
+}
 
 function parseCost(v: string): number | null | "bad" {
   const t = v.trim();
@@ -48,7 +60,7 @@ export function ItemsGrid({ initial, categories, editable, currency }: { initial
   const [msg, setMsg] = useState("");
   const original = useMemo(() => new Map(initial.map((r) => [r.id, key(r)])), [initial]);
   const changed = rows.filter((r) => (r.id ? original.get(r.id) !== key(r) : r.sku.trim() || r.name.trim()));
-  const badCost = Object.entries(costText).filter(([, t]) => parseCost(t) === "bad").map(([i]) => Number(i));
+  const badCost = [...Object.entries(costText).filter(([, t]) => parseCost(t) === "bad").map(([i]) => Number(i)), ...rows.map((r, i) => (parsePack(r.pack) === "bad" ? i : -1)).filter((i) => i >= 0)];
 
   const set = (i: number, patch: Partial<GridItem>) => setRows((rs) => rs.map((r, k) => (k === i ? { ...r, ...patch } : r)));
   const cell = (i: number, c: Col) => `cell-${i}-${c}`;
@@ -101,7 +113,10 @@ export function ItemsGrid({ initial, categories, editable, currency }: { initial
   };
 
   const payload = JSON.stringify(
-    changed.map((r) => ({ id: r.id, sku: r.sku, name: r.name, category: r.category, brand: r.brand, specs: r.specs, unit: r.unit || "pc", standardCost: r.standardCost, notes: r.notes, active: r.active })),
+    changed.map((r) => {
+      const pack = parsePack(r.pack);
+      return { id: r.id, sku: r.sku, name: r.name, category: r.category, brand: r.brand, specs: r.specs, unit: r.unit || "pc", standardCost: r.standardCost, notes: r.notes, active: r.active, ...(pack === "bad" ? { packQty: null, packUnit: "" } : pack) };
+    }),
   );
   const ro = !editable;
 
@@ -115,16 +130,16 @@ export function ItemsGrid({ initial, categories, editable, currency }: { initial
           <SubmitButton disabled={!changed.length || badCost.length > 0} confirm={changed.some((r) => r.id && original.get(r.id) !== key(r) && initial.find((x) => x.id === r.id)?.standardCost !== r.standardCost) ? "Some standard costs changed. Items priced at their standard cost will use the new cost in new quotations. Continue?" : undefined}>
             Save {changed.length ? `${changed.length} row(s)` : ""}
           </SubmitButton>
-          <span className="small muted">Tip: copy cells from Excel and paste into any cell (SKU · Name · Category · Brand · Unit · Standard cost · Notes · Specifications).</span>
+          <span className="small muted">Tip: copy cells from Excel and paste into any cell (SKU · Name · Category · Brand · Unit · Pack · Standard cost · Notes · Specifications).</span>
         </div>
       )}
       {msg && <p className="small" style={{ margin: "0 0 8px" }}>{msg}</p>}
-      {badCost.length > 0 && <p className="small text-red-700">Fix the highlighted cost cells (numbers only).</p>}
+      {badCost.length > 0 && <p className="small text-red-700">Fix the highlighted cells (cost: numbers only; pack: quantity and unit, e.g. 305 m).</p>}
       <div className="overflow-auto rounded-xl border border-neutral-200" style={{ maxHeight: "68vh" }}>
-        <table className="grid-sheet" style={{ minWidth: 1250, borderSpacing: 0 }}>
+        <table className="grid-sheet" style={{ minWidth: 1340, borderSpacing: 0 }}>
           <thead className="sticky top-0 z-10">
             <tr>
-              <th style={{ width: 36 }}>#</th><th style={{ width: 130 }}>SKU</th><th style={{ minWidth: 220 }}>Name</th><th style={{ width: 130 }}>Category</th><th style={{ width: 110 }}>Brand</th><th style={{ width: 60 }}>Unit</th>
+              <th style={{ width: 36 }}>#</th><th style={{ width: 130 }}>SKU</th><th style={{ minWidth: 220 }}>Name</th><th style={{ width: 130 }}>Category</th><th style={{ width: 110 }}>Brand</th><th style={{ width: 60 }}>Unit</th><th style={{ width: 90 }} title="Content of one unit, e.g. 305 m per box">Pack</th>
               <th className="num" style={{ width: 120 }}>Standard cost</th><th className="num" style={{ width: 150 }}>Price in use</th><th style={{ minWidth: 160 }}>Notes</th><th style={{ minWidth: 200 }}>Specifications</th><th style={{ width: 60 }}>Active</th>
             </tr>
           </thead>
@@ -155,6 +170,7 @@ export function ItemsGrid({ initial, categories, editable, currency }: { initial
                   </td>
                   <td>{inp("brand")}</td>
                   <td>{inp("unit")}</td>
+                  <td>{inp("pack", { placeholder: "e.g. 305 m", style: parsePack(r.pack) === "bad" ? { background: "#fee2e2" } : undefined })}</td>
                   <td>
                     <input
                       id={cell(i, "standardCost")}

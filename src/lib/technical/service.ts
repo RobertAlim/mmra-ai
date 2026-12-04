@@ -444,6 +444,8 @@ export async function validateReport(user: TechUser, id: string, input: { checkl
   await addNote(report.inspectionId, "STATUS", `Validated by ${user.name} via technical report ${report.code}.`, user);
   await logProjectActivity(report.projectId, "APPROVAL", `Technical report ${report.code} validated by ${user.name} (${items.length} BOM lines). Ready for quotation.`, { type: "USER", id: user.id, label: user.name });
   await db.insert(agentMessages).values({ fromAgentKey: AGENT_KEYS.SOLUTIONS_ENGINEER, toAgentKey: AGENT_KEYS.QUOTATION, projectId: report.projectId, kind: "HANDOFF", content: JSON.stringify({ reportId: id, code: report.code, validatedBy: user.name, lines: items.length }) });
+  // Step 8: the Quotation Agent prepares a draft quotation from the validated BOM.
+  await enqueueTask({ agentKey: AGENT_KEYS.QUOTATION, type: TASK_TYPES.QUOTATION_PREP, payload: { reportId: id }, projectId: report.projectId, createdBy: "system", dedupeKey: `report:${id}`, priority: 4 });
   for (const roleKey of ["OWNER", "ADMIN"]) await notify("IMPORTANT", `Validated BOM ready: ${project?.code ?? ""}`, `${report.code} was validated by ${user.name}. The project is ready for quotation.`, `/technical/${id}`, { roleKey });
   await audit({ actorType: "USER", actorId: user.id, actorLabel: user.name, action: "technical.validate", entityType: "technical_report", entityId: id, projectId: report.projectId, detail: { checklist: input.checklist, notes: input.notes } });
 }

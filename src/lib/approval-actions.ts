@@ -79,6 +79,16 @@ export async function decideApproval(
         }
         break;
       }
+      case "QUOTATION_APPROVAL": {
+        const { onQuotationDecision } = await import("./quotations/service");
+        await onQuotationDecision(approvalId, decision, note, user.id);
+        break;
+      }
+      case "DISCOUNT": {
+        const { onDiscountDecision } = await import("./quotations/service");
+        await onDiscountDecision(approvalId, decision, note, user.id);
+        break;
+      }
       case "SALES_DEAL":
         await onDealDecision(approvalId, decision, note, user.id);
         break;

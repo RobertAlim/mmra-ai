@@ -94,7 +94,8 @@ export type Channel = (typeof CHANNELS)[number];
 
 export const APPROVAL_TYPES = {
   OUTBOUND_MESSAGE: "Outbound message",
-  PROPOSAL_SEND: "Quotation release",
+  PROPOSAL_SEND: "Quotation release (legacy sales quote)",
+  QUOTATION_APPROVAL: "Quotation approval",
   PROPOSAL_RELEASE: "Proposal release",
   DISCOUNT: "Discount request",
   CAMPAIGN_LAUNCH: "Campaign launch",
@@ -103,7 +104,7 @@ export const APPROVAL_TYPES = {
 } as const;
 export type ApprovalType = keyof typeof APPROVAL_TYPES;
 /** Approval types only the OWNER can decide. */
-export const OWNER_ONLY_APPROVALS: ApprovalType[] = ["SALES_DEAL", "PROJECT_ACTIVATION", "PROPOSAL_SEND", "PROPOSAL_RELEASE", "DISCOUNT"];
+export const OWNER_ONLY_APPROVALS: ApprovalType[] = ["SALES_DEAL", "PROJECT_ACTIVATION", "PROPOSAL_SEND", "QUOTATION_APPROVAL", "PROPOSAL_RELEASE", "DISCOUNT"];
 
 export const PRODUCT_CATEGORIES = [
   "CAMERA",

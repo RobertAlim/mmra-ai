@@ -24,6 +24,7 @@ import { projectRequirementsView } from "@/lib/project-requirements";
 import { ESTABLISHMENT_TYPES, MANUAL_PROJECT_STATUSES, PROJECT_STATUS, PROJECT_STATUSES } from "@/lib/projects";
 import { INSPECTION_STATUS } from "@/lib/inspections/model";
 import { inspectionsForProject } from "@/lib/inspections/service";
+import { QUOTE_STATUS, quotationsForProject } from "@/lib/quotations/service";
 import { usersWithRole } from "@/lib/users";
 import { fmtDate, money } from "@/lib/util";
 
@@ -72,6 +73,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     projectRequirementsView(p.id),
     canInspections ? inspectionsForProject(user, p.id) : Promise.resolve([]),
   ]);
+  const projectQuotes = hasPermission(user, "quotations.view") ? (await quotationsForProject(p.id)).filter((x) => x.status !== "SUPERSEDED") : [];
   const { req, missing } = reqView;
   const status = PROJECT_STATUS[p.status];
   const step = STEP_BY_STATUS[p.status] ?? 1;
@@ -133,6 +135,24 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {projectQuotes.length > 0 && (
+        <div className="card">
+          <h2>Quotations</h2>
+          <table>
+            <tbody>
+              {projectQuotes.map((x) => (
+                <tr key={x.id}>
+                  <td><Link href={`/quotations/${x.id}`}><b>{x.number}</b></Link> <span className="small muted">rev {x.revision}</span></td>
+                  <td className="num">{x.currency} {x.total.toLocaleString("en-PH", { minimumFractionDigits: 2 })}</td>
+                  <td><span className={`badge ${QUOTE_STATUS[x.status]?.tone ?? ""}`}>{QUOTE_STATUS[x.status]?.label ?? x.status}</span></td>
+                  <td className="small muted">{fmtDate(x.createdAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 

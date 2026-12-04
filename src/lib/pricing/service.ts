@@ -76,6 +76,9 @@ export const ItemRowSchema = z.object({
   standardCost: z.number().finite().min(0).max(100_000_000).nullable().default(null),
   notes: z.string().max(1000).default(""),
   active: z.boolean().default(true),
+  /** Pack content for quotation unit conversion, e.g. 305 "m" in one "box". */
+  packQty: z.number().finite().positive().max(1_000_000).nullable().default(null),
+  packUnit: z.string().trim().max(20).default(""),
 });
 export type ItemRow = z.infer<typeof ItemRowSchema>;
 
@@ -112,7 +115,8 @@ export async function saveItems(user: PriceUser, rawRows: unknown) {
     for (const r of rows) {
       const clash = await tx.query.products.findFirst({ where: and(sql`lower(${products.sku}) = ${r.sku.toLowerCase()}`, r.id ? ne(products.id, r.id) : undefined) });
       if (clash) throw new PricingDataError(`SKU “${r.sku}” is already used by ${clash.name}.`);
-      const values = { sku: r.sku, name: r.name, category: r.category, brand: r.brand, specs: r.specs, unit: r.unit, notes: r.notes, active: r.active, standardCost: r.standardCost };
+      if ((r.packQty === null) !== (r.packUnit === "")) throw new PricingDataError(`${r.sku}: give both the pack quantity and its unit (e.g. 305 m), or neither.`);
+      const values = { sku: r.sku, name: r.name, category: r.category, brand: r.brand, specs: r.specs, unit: r.unit, notes: r.notes, active: r.active, standardCost: r.standardCost, packQty: r.packQty, packUnit: r.packUnit };
       if (!r.id) {
         const [item] = await tx.insert(products).values(values).returning();
         created++;

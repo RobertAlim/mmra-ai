@@ -9,7 +9,7 @@ import { agentTasks } from "@/db/schema";
 import { logExecution, notify } from "@/lib/log";
 import { errorMessage } from "@/lib/util";
 
-export const TASK_TYPES = { TECHNICAL_ANALYSIS: "TECHNICAL_ANALYSIS" } as const;
+export const TASK_TYPES = { TECHNICAL_ANALYSIS: "TECHNICAL_ANALYSIS", QUOTATION_PREP: "QUOTATION_PREP" } as const;
 
 export type TaskHandler = (task: typeof agentTasks.$inferSelect) => Promise<string>;
 const handlers: Record<string, TaskHandler> = {};

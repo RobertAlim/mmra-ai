@@ -102,6 +102,7 @@ export const DEFAULT_SETTINGS: SettingsShape = {
       qualification: "ADVANCED",
       technical_proposal: "ADVANCED",
       technical_analysis: "ADVANCED",
+      quotation_matching: "ECONOMY",
       negotiation: "ADVANCED",
       ceo_briefing: "STANDARD",
       project_planning: "STANDARD",

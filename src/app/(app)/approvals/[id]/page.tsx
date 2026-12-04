@@ -185,6 +185,51 @@ export default async function ApprovalDetail({ params, searchParams }: { params:
         </div>
       )}
 
+      {type === "QUOTATION_APPROVAL" && (
+        <div className="card">
+          <div className="row between">
+            <h2 style={{ margin: 0 }}>Quotation {payload.number}</h2>
+            <Link className="btn secondary" href={`/quotations/${payload.quotationId}`}>Open quotation</Link>
+          </div>
+          <dl className="kv" style={{ marginTop: 10 }}>
+            <dt>Project</dt><dd>{payload.project}</dd>
+            <dt>Client</dt><dd>{payload.client || "—"}</dd>
+            <dt>Equipment</dt><dd>{money(payload.equipmentPrice)}</dd>
+            <dt>Installation</dt><dd>{money(payload.installationPrice)}</dd>
+            {payload.discountAmount > 0 && (<><dt>Discount</dt><dd>−{money(payload.discountAmount)} ({payload.discountReason})</dd></>)}
+            <dt>Subtotal</dt><dd>{money(payload.subtotal)}</dd>
+            <dt>VAT</dt><dd>{money(payload.vatAmount)}</dd>
+            <dt>Total</dt><dd><b>{money(payload.total)}</b></dd>
+            <dt>Gross profit</dt><dd>{money(payload.grossProfit)} ({payload.marginPct}%)</dd>
+          </dl>
+          {payload.warnings?.length > 0 && <div className="notice" style={{ marginTop: 10 }}>{payload.warnings.join(" ")}</div>}
+          <table className="mt-2">
+            <thead><tr><th>Item</th><th className="num">Qty</th><th className="num">Unit price</th><th className="num">Amount</th></tr></thead>
+            <tbody>
+              {(payload.lines ?? []).map((l: { sku: string; description: string; qty: number; unit: string; unitPrice: number; linePrice: number }, i: number) => (
+                <tr key={i}><td><b>{l.sku}</b> {l.description}</td><td className="num">{l.qty} {l.unit}</td><td className="num">{money(l.unitPrice)}</td><td className="num">{money(l.linePrice)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="small muted" style={{ marginTop: 8 }}>Approving freezes the quotation’s prices; it is then ready for the client proposal. Nothing is sent to the client by this approval.</p>
+        </div>
+      )}
+
+      {type === "DISCOUNT" && payload.quotationId && (
+        <div className="card">
+          <div className="row between">
+            <h2 style={{ margin: 0 }}>Discount on {payload.number}</h2>
+            <Link className="btn secondary" href={`/quotations/${payload.quotationId}`}>Open quotation</Link>
+          </div>
+          <dl className="kv" style={{ marginTop: 10 }}>
+            <dt>Requested</dt><dd>{payload.type === "PCT" ? `${payload.value}%` : money(payload.value)}</dd>
+            <dt>Reason</dt><dd>{payload.reason}</dd>
+            <dt>Current subtotal</dt><dd>{money(payload.currentSubtotal)}</dd>
+            <dt>Current margin</dt><dd>{payload.currentMarginPct}%</dd>
+          </dl>
+        </div>
+      )}
+
       {canDecide && type !== "OUTBOUND_MESSAGE" && (
         <div className="card">
           <h2>Decision</h2>

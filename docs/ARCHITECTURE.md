@@ -87,7 +87,8 @@ Tables added in later phases (already designed, not yet migrated):
 - **Phase 3 (built)** `site_inspections`, `inspection_areas` (dimensions live on the area), `inspection_drawings`, `camera_locations`, `cable_measurements`, `inspection_equipment`, `power_assessments`, `inspection_attachments`, `inspection_notes`, `inspection_submissions` (conflicts are handled by row versioning + notes instead of a `sync_conflicts` table)
 - **Phase 4 (built)** `technical_reports` (calculations, AI draft and recommendations stored as validated JSON), `technical_bom_items`, `technical_validations`; work queued in the existing `agent_tasks`
 - **Phase 5 (built)** `suppliers`, `supplier_prices` (versioned; one ACTIVE row per item × supplier), `item_price_history` (append-only). `products` is kept as the item master (new columns `standard_cost`, `price_source`, `selected_supplier_price_id`, `selection_outdated`, `notes`) and `pricing_rules` keeps the markups – categories stay a fixed list – so the existing sales flow keeps working
-- **Phases 6–7** `quotations`, `quotation_items`, `quotation_approvals`, `proposals`, `proposal_items`, `proposal_approvals` (today's `proposals` table is renamed/split into quotations)
+- **Phase 6 (built)** `quotations`, `quotation_items`, `quotation_item_mappings`; approvals use the existing `approvals` table (`QUOTATION_APPROVAL`, `DISCOUNT`); `products.pack_qty/pack_unit` for unit conversion.
+- **Phase 7** proposals built on approved quotations (the legacy lead-based `proposals` flow is retired then)
 
 Conventions: UUID keys; `created_at`/`updated_at` timestamptz; `deleted_at` soft delete on business records;
 `numeric(14,2)` money; foreign keys with explicit `ON DELETE`; indexes on status, foreign keys and time columns.
@@ -145,7 +146,7 @@ these tables end-to-end; Phase 1 creates them.
 | 3 Site inspection | Mobile inspection editor (areas, floor-plan sketching, photo annotation, cable measurements with per-camera/area/building/type totals and roll-based purchase quantities, equipment, storage and power calculators with shown formulas), R2 direct uploads incl. voice notes, offline autosave + upload queue + conflict resolution, submit / return-for-revision, printable report | **Done** |
 | 4 Technical Agent | Durable agent task queue; Technical Agent analysis of the submitted inspection snapshot (text + photos) with output checked against the inspection; deterministic design calculators (cameras, recorder channels, storage + HDD/RAID options, switch ports, PoE budget, long copper runs, UPS); technical BOM without prices, labelled by source; supervisor design inputs & BOM editing; checklist validation; return / re-run | **Done** |
 | 5 Pricing & suppliers | Spreadsheet-style item master (inline edit, paste from Excel, CSV export), suppliers, versioned supplier prices with bulk paste, side-by-side comparison, owner-only price selection (incl. explicit “lowest valid price”), append-only price & markup history; quotations keep their own price snapshot | **Done** |
-| 6 Quotation Agent | BOM → prices → markup → quotation, missing-price flags, discount escalation, owner approval | Planned |
+| 6 Quotation Agent | Draft quotation queued on BOM validation; line→item matching (remembered, SKU, AI – confirmed by a person); unit/pack conversion; prices only from the price in use × markup; missing prices block submission; quantity overrides / exclusions / added lines with reasons; owner-direct or escalated discounts; owner-only QUOTATION_APPROVAL; approved quotations immutable; revisions | **Done** |
 | 7 Proposal Agent | Proposal templates, PDF generation, archive, final approval | Planned |
 | 8 Multi-agent integration | Coordinator orchestration over agent_tasks/agent_messages, monitoring, notifications | Planned |
 | 9 Testing & deployment | Authorization, offline-sync, mobile and production deployment tests | Planned |
@@ -234,6 +235,17 @@ arithmetic, pricing, quantities, validation or status changes.
 - **Snapshots.** Quotation lines store unit cost and price at creation, so later price changes never alter issued quotations (test-covered).
 - **Migration** `0004_phase5_pricing_suppliers` adds the tables and converts existing products: each distinct supplier name becomes a supplier with a price; approved costs stay in use (as the supplier price, or as standard cost when no supplier was named); unapproved costs are kept as supplier prices but not selected.
 - The old Products & Pricing page (`/cctv/catalog`) redirects to Items; markups moved to Pricing → Markup rules.
+
+## 7e. Phase 6 notes – quotations
+
+- **Trigger.** Validating a technical report queues `QUOTATION_PREP`; the Quotation Agent creates a draft (project → Quotation). Owner/Admin can also generate one from the technical report or the Quotations page.
+- **Matching.** 1) remembered human-confirmed matches (key = BOM category + description) are applied as confirmed; 2) a SKU mentioned in the BOM line and 3) AI suggestions (chosen only from catalog items of compatible categories; anything else is discarded) are applied but must be confirmed. Unmatched lines stay *unmapped*.
+- **Quantities.** BOM quantities are converted to the item's selling unit (pc/unit treated alike; metres → boxes via the item's pack size, rounded up). If units cannot be converted the line is *unit mismatch*. Overrides, exclusions and added lines require a reason that the owner sees.
+- **Prices.** Unit price = item price in use × (1 + category markup). Installation = (cameras × per-camera cost + measured cable m × per-metre cost + mobilization) × (1 + INSTALLATION markup). A line without a price in use or markup is *missing price* – never estimated. Submission is blocked while any line is unmapped, unconfirmed, mismatched or missing a price, while settings are missing, or while a discount request is pending.
+- **Discounts.** The owner applies directly; others create an owner-only `DISCOUNT` approval that is applied when approved. Margin below the configured minimum is a warning on the quotation and in the approval.
+- **Approval.** `QUOTATION_APPROVAL` is owner-only. Approve → status Approved, valid-until set, earlier approved quotation for the project superseded, handoff message to the Proposal Agent. Revision requested → editable again. Rejected → start a new revision (uses the latest validated technical report, remembered matches and current prices; terms and discount carried over).
+- **Visibility.** Unit costs, markups, cost and margin are shown only to `pricing.view` (Owner, Admin); Sales sees selling prices.
+- Migration `0005_phase6_quotations` only adds tables/columns.
 
 ## 8. Changes to rules from the first implementation (please confirm)
 

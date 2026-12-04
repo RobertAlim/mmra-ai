@@ -11,6 +11,7 @@ import { aiAgents, systemSettings, type AiAgent } from "@/db/schema";
 import { AGENT_KEYS, withinWorkingHours } from "@/lib/agents/registry";
 import { processTaskQueue } from "@/lib/agents/tasks";
 import "@/lib/technical/service"; // registers the TECHNICAL_ANALYSIS task handler
+import "@/lib/quotations/service"; // registers the QUOTATION_PREP task handler
 import { AiBudgetExceededError, AiNotConfiguredError, aiConfigured } from "@/lib/ai/provider";
 import { runProjectPlanning } from "@/lib/cctv/projects";
 import { runCeoBriefing } from "@/lib/ceo";

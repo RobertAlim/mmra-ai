@@ -11,6 +11,7 @@
  *                     inspection_attachments, inspection_notes, inspection_submissions   (Phase 3)
  *   TECHNICAL         technical_reports, technical_bom_items, technical_validations   (Phase 4)
  *   PRICING           products (item master), pricing_rules, suppliers, supplier_prices, item_price_history (Phase 5)
+ *   QUOTATIONS        quotations, quotation_items, quotation_item_mappings   (Phase 6)
  *   AI AGENTS         ai_agents, agent_tasks, agent_executions, agent_messages, agent_usage_logs,
  *                     model_prices, research_cache
  * Carried over from the Sales & Marketing module (refactored in later phases)
@@ -839,6 +840,9 @@ export const products = pgTable("products", {
   notes: text("notes").notNull().default(""),
   costApprovedAt: ts("cost_approved_at"),
   costApprovedBy: text("cost_approved_by"),
+  /** Pack content for unit conversion, e.g. a "box" containing 305 "m" (Phase 6). */
+  packQty: qty("pack_qty"),
+  packUnit: text("pack_unit").notNull().default(""),
   active: boolean("active").notNull().default(true),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -919,6 +923,101 @@ export const itemPriceHistory = pgTable(
   },
   (t) => [index("item_price_history_product_idx").on(t.productId, t.createdAt)],
 );
+
+// ───────────────────────────── QUOTATIONS (Phase 6) ─────────────────────────────
+// A quotation prices a *validated* technical BOM with the owner-maintained item prices.
+// Lines are value snapshots; an approved quotation is immutable.
+
+export const quotations = pgTable(
+  "quotations",
+  {
+    id: id(),
+    number: text("number").notNull().unique(), // QT-2026-0001
+    projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "restrict" }),
+    technicalReportId: uuid("technical_report_id").notNull().references(() => technicalReports.id, { onDelete: "restrict" }),
+    revision: integer("revision").notNull().default(1),
+    status: text("status").notNull().default("DRAFT"), // DRAFT | PENDING_APPROVAL | REVISION_REQUESTED | APPROVED | REJECTED | SUPERSEDED
+    currency: text("currency").notNull().default("PHP"),
+    cameraCount: integer("camera_count").notNull().default(0),
+    cableMeters: qty("cable_meters").notNull().default(0),
+    equipmentCost: money("equipment_cost").notNull().default(0),
+    equipmentPrice: money("equipment_price").notNull().default(0),
+    installationCost: money("installation_cost").notNull().default(0),
+    installationPrice: money("installation_price").notNull().default(0),
+    grossBeforeDiscount: money("gross_before_discount").notNull().default(0),
+    discountType: text("discount_type").notNull().default("NONE"), // NONE | PCT | AMOUNT
+    discountValue: money("discount_value").notNull().default(0),
+    discountAmount: money("discount_amount").notNull().default(0),
+    discountReason: text("discount_reason").notNull().default(""),
+    subtotal: money("subtotal").notNull().default(0),
+    vatRate: pctCol("vat_rate").notNull().default(0),
+    vatAmount: money("vat_amount").notNull().default(0),
+    total: money("total").notNull().default(0),
+    grossProfit: money("gross_profit").notNull().default(0),
+    marginPct: pctCol("margin_pct").notNull().default(0),
+    blockers: text("blockers").notNull().default("[]"),
+    warnings: text("warnings").notNull().default("[]"),
+    pricingSnapshot: text("pricing_snapshot").notNull().default("{}"),
+    pricedAt: ts("priced_at"),
+    paymentTerms: text("payment_terms").notNull().default(""),
+    warrantyTerms: text("warranty_terms").notNull().default(""),
+    validityDays: integer("validity_days").notNull().default(30),
+    validUntil: text("valid_until").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    approvalId: uuid("approval_id"),
+    approvedById: uuid("approved_by_id").references(() => users.id, { onDelete: "set null" }),
+    approvedAt: ts("approved_at"),
+    decisionNote: text("decision_note").notNull().default(""),
+    version: integer("version").notNull().default(1),
+    createdBy: text("created_by").notNull().default("system"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("quotations_project_idx").on(t.projectId), index("quotations_status_idx").on(t.status)],
+);
+
+export const quotationItems = pgTable(
+  "quotation_items",
+  {
+    id: id(),
+    quotationId: uuid("quotation_id").notNull().references(() => quotations.id, { onDelete: "cascade" }),
+    bomItemId: uuid("bom_item_id"),
+    lineType: text("line_type").notNull().default("EQUIPMENT"), // EQUIPMENT | NOTE
+    bomCategory: text("bom_category").notNull().default(""),
+    description: text("description").notNull(),
+    specification: text("specification").notNull().default(""),
+    bomQuantity: qty("bom_quantity"),
+    bomUnit: text("bom_unit").notNull().default(""),
+    productId: uuid("product_id").references(() => products.id, { onDelete: "set null" }),
+    sku: text("sku").notNull().default(""),
+    itemName: text("item_name").notNull().default(""),
+    matchMethod: text("match_method").notNull().default("NONE"), // MEMORY | SKU | AI | MANUAL | ADDED | NONE
+    matchConfirmed: boolean("match_confirmed").notNull().default(false),
+    matchNote: text("match_note").notNull().default(""),
+    quantity: qty("quantity"),
+    unit: text("unit").notNull().default(""),
+    quantityOverride: boolean("quantity_override").notNull().default(false),
+    overrideReason: text("override_reason").notNull().default(""),
+    unitCost: money("unit_cost"),
+    markupPct: pctCol("markup_pct"),
+    unitPrice: money("unit_price"),
+    lineCost: money("line_cost"),
+    linePrice: money("line_price"),
+    priceSource: text("price_source").notNull().default(""),
+    status: text("status").notNull().default("UNMAPPED"), // PRICED | MISSING_PRICE | UNMAPPED | UNIT_MISMATCH | NEEDS_CONFIRMATION | EXCLUDED | NOTE
+    excludedReason: text("excluded_reason").notNull().default(""),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("quotation_items_quotation_idx").on(t.quotationId)],
+);
+
+/** Remembered, human-confirmed BOM-line → item matches (key = category|normalized description). */
+export const quotationItemMappings = pgTable("quotation_item_mappings", {
+  key: text("key").primaryKey(),
+  productId: uuid("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
+  confirmedById: uuid("confirmed_by_id").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: updatedAt(),
+});
 
 // ───────────────────────────── SALES & MARKETING ─────────────────────────────
 
@@ -1178,6 +1277,16 @@ export const suppliersRelations = relations(suppliers, ({ many }) => ({ prices: 
 export const supplierPricesRelations = relations(supplierPrices, ({ one }) => ({
   product: one(products, { fields: [supplierPrices.productId], references: [products.id] }),
   supplier: one(suppliers, { fields: [supplierPrices.supplierId], references: [suppliers.id] }),
+}));
+export const quotationsRelations = relations(quotations, ({ one, many }) => ({
+  project: one(projects, { fields: [quotations.projectId], references: [projects.id] }),
+  report: one(technicalReports, { fields: [quotations.technicalReportId], references: [technicalReports.id] }),
+  approvedBy: one(users, { fields: [quotations.approvedById], references: [users.id] }),
+  items: many(quotationItems),
+}));
+export const quotationItemsRelations = relations(quotationItems, ({ one }) => ({
+  quotation: one(quotations, { fields: [quotationItems.quotationId], references: [quotations.id] }),
+  product: one(products, { fields: [quotationItems.productId], references: [products.id] }),
 }));
 export const projectsRelations = relations(projects, ({ one, many }) => ({
   client: one(clients, { fields: [projects.clientId], references: [clients.id] }),

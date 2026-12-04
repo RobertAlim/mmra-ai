@@ -71,6 +71,7 @@ export default async function ItemsPage({ searchParams }: { searchParams: Promis
             category: i.category,
             brand: i.brand,
             unit: i.unit,
+            pack: i.packQty ? `${i.packQty} ${i.packUnit}` : "",
             standardCost: i.standardCost,
             notes: i.notes,
             specs: i.specs,

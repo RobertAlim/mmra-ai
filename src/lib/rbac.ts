@@ -128,6 +128,7 @@ export const ROUTE_PERMISSIONS: { prefix: string; any: Permission[] }[] = [
   { prefix: "/cctv/projects", any: ["projects.view", "projects.view_assigned"] },
   { prefix: "/inspections", any: ["inspections.view", "inspections.edit_assigned"] },
   { prefix: "/technical", any: ["technical.view"] },
+  { prefix: "/quotations", any: ["quotations.view"] },
   { prefix: "/sales/proposals", any: ["quotations.view"] },
   { prefix: "/sales/approvals", any: ["approvals.view"] },
   { prefix: "/sales/analytics", any: ["reports.view"] },
