@@ -25,6 +25,8 @@ import { ESTABLISHMENT_TYPES, MANUAL_PROJECT_STATUSES, PROJECT_STATUS, PROJECT_S
 import { INSPECTION_STATUS } from "@/lib/inspections/model";
 import { inspectionsForProject } from "@/lib/inspections/service";
 import { QUOTE_STATUS, quotationsForProject } from "@/lib/quotations/service";
+import { PROPOSAL_STATUS, proposalsForProject } from "@/lib/proposals/service";
+import { authorizeProjectExecutionAction } from "@/app/actions/proposals";
 import { usersWithRole } from "@/lib/users";
 import { fmtDate, money } from "@/lib/util";
 
@@ -74,6 +76,9 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     canInspections ? inspectionsForProject(user, p.id) : Promise.resolve([]),
   ]);
   const projectQuotes = hasPermission(user, "quotations.view") ? (await quotationsForProject(p.id)).filter((x) => x.status !== "SUPERSEDED") : [];
+  const projectProposals = hasPermission(user, "proposals.view") ? (await proposalsForProject(p.id)).filter((x) => x.status !== "SUPERSEDED") : [];
+  const acceptedProposal = projectProposals.find((x) => x.status === "ACCEPTED");
+  const canAuthorize = !p.handoff && p.status === "AWAITING_AUTHORIZATION" && !!acceptedProposal && hasPermission(user, "approvals.decide_financial");
   const { req, missing } = reqView;
   const status = PROJECT_STATUS[p.status];
   const step = STEP_BY_STATUS[p.status] ?? 1;
@@ -135,6 +140,37 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {canAuthorize && (
+        <form action={authorizeProjectExecutionAction} className="card" style={{ borderColor: "#84cc16" }}>
+          <input type="hidden" name="projectId" value={p.id} />
+          <h2>AUTHORIZE PROJECT</h2>
+          <p className="small">The client accepted proposal <Link href={`/proposals/${acceptedProposal!.id}`}>{acceptedProposal!.number}</Link>. Authorizing starts execution and creates the installation task list. This is the only way a project becomes active.</p>
+          <div className="row">
+            <label className="field" style={{ margin: 0 }}>Planned start <input type="date" name="startDate" required /></label>
+            <label className="field" style={{ margin: 0 }}>Duration (days) <input type="number" name="durationDays" min={1} max={365} required style={{ width: 110 }} /></label>
+            <SubmitButton className="ok" confirm="AUTHORIZE PROJECT now? Execution will start.">AUTHORIZE PROJECT</SubmitButton>
+          </div>
+        </form>
+      )}
+
+      {projectProposals.length > 0 && (
+        <div className="card">
+          <h2>Client proposals</h2>
+          <table>
+            <tbody>
+              {projectProposals.map((x) => (
+                <tr key={x.id}>
+                  <td><Link href={`/proposals/${x.id}`}><b>{x.number}</b></Link> <span className="small muted">rev {x.revision}</span></td>
+                  <td className="small">{x.recipientName} {x.recipientEmail && `<${x.recipientEmail}>`}</td>
+                  <td><span className={`badge ${PROPOSAL_STATUS[x.status]?.tone ?? ""}`}>{PROPOSAL_STATUS[x.status]?.label ?? x.status}</span></td>
+                  <td className="small muted">{fmtDate(x.updatedAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 

@@ -43,6 +43,13 @@
       "when": 1796280766989,
       "tag": "0005_phase6_quotations",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796358842833,
+      "tag": "0006_phase7_client_proposals",
+      "breakpoints": true
     }
   ]
 }

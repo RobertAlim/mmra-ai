@@ -12,6 +12,7 @@ import { AGENT_KEYS, withinWorkingHours } from "@/lib/agents/registry";
 import { processTaskQueue } from "@/lib/agents/tasks";
 import "@/lib/technical/service"; // registers the TECHNICAL_ANALYSIS task handler
 import "@/lib/quotations/service"; // registers the QUOTATION_PREP task handler
+import "@/lib/proposals/service"; // registers the PROPOSAL_PREP task handler
 import { AiBudgetExceededError, AiNotConfiguredError, aiConfigured } from "@/lib/ai/provider";
 import { runProjectPlanning } from "@/lib/cctv/projects";
 import { runCeoBriefing } from "@/lib/ceo";
@@ -20,7 +21,6 @@ import { analyzeInboundMessages } from "@/lib/sales/conversations";
 import { runDueFollowUps } from "@/lib/sales/followups";
 import { runMarketingReview } from "@/lib/sales/manager";
 import { runOutreachBatch, runRequirementQuestions } from "@/lib/sales/outreach";
-import { runProposalBatch } from "@/lib/sales/proposals";
 import { runQualificationBatch } from "@/lib/sales/qualification";
 import { runLeadResearchBatch } from "@/lib/sales/research";
 import { errorMessage } from "@/lib/util";
@@ -43,7 +43,8 @@ const RUNNERS: Record<string, Runner> = {
     return `${intro} introduction(s), ${q} requirement question(s)`;
   },
   [AGENT_KEYS.QUALIFICATION]: async (a) => `${await runQualificationBatch(a.batchSize)} lead(s) qualified`,
-  [AGENT_KEYS.PROPOSAL]: async (a) => `${await runProposalBatch(a.batchSize)} proposal(s) prepared`,
+  // Phase 7: the Proposal Agent works from approved quotations via the task queue (PROPOSAL_PREP); the legacy lead batch is retired.
+  [AGENT_KEYS.PROPOSAL]: async () => "proposals are drafted from approved quotations (task queue)",
   [AGENT_KEYS.FOLLOW_UP]: async (a) => `${await runDueFollowUps(a.batchSize)} follow-up(s) processed`,
   [AGENT_KEYS.PROJECT_MANAGER]: async () => `${await runProjectPlanning()} project plan(s) written`,
 };

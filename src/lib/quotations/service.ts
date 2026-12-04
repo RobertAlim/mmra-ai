@@ -504,6 +504,8 @@ export async function onQuotationDecision(approvalId: string, decision: "APPROVE
     await db.update(quotations).set({ status: "APPROVED", approvedById: userId, approvedAt: new Date(), validUntil: until, decisionNote: note }).where(eq(quotations.id, q.id));
     await logProjectActivity(q.projectId, "APPROVAL", `Owner approved quotation ${q.number} (valid until ${until}). Ready for the proposal.`, { type: "USER", id: userId, label: "Owner" });
     await db.insert(agentMessages).values({ fromAgentKey: AGENT_KEYS.QUOTATION, toAgentKey: AGENT_KEYS.PROPOSAL, projectId: q.projectId, kind: "HANDOFF", content: JSON.stringify({ quotationId: q.id, number: q.number, total: q.total }) });
+    // Step 10: the Proposal Agent drafts the client proposal.
+    await enqueueTask({ agentKey: AGENT_KEYS.PROPOSAL, type: TASK_TYPES.PROPOSAL_PREP, payload: { quotationId: q.id }, projectId: q.projectId, createdBy: "system", dedupeKey: `quotation:${q.id}`, priority: 4 });
   } else {
     await db.update(quotations).set({ status: decision === "REJECTED" ? "REJECTED" : "REVISION_REQUESTED", decisionNote: note, approvalId: null }).where(eq(quotations.id, q.id));
     await logProjectActivity(q.projectId, "APPROVAL", `Owner ${decision === "REJECTED" ? "rejected" : "requested a revision of"} quotation ${q.number}: ${note}`, { type: "USER", id: userId, label: "Owner" });

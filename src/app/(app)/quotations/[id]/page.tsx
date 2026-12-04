@@ -7,6 +7,8 @@ import { Field, Flash, PageHeader } from "@/components/ui";
 import { enforceRoute, hasPermission } from "@/lib/auth";
 import { BOM_TO_ITEM_CATEGORIES, LINE_STATUS } from "@/lib/quotations/calc";
 import { catalogForPicker, getQuotation, QUOTE_STATUS } from "@/lib/quotations/service";
+import { proposalsForProject, PROPOSAL_STATUS } from "@/lib/proposals/service";
+import { generateProposalFromQuotationAction } from "@/app/actions/proposals";
 import { fmtDate } from "@/lib/util";
 
 const METHOD: Record<string, string> = { MEMORY: "remembered match", SKU: "SKU in BOM line", AI: "AI suggestion", MANUAL: "chosen manually", ADDED: "added line", NONE: "" };
@@ -31,6 +33,7 @@ export default async function QuotationPage({ params, searchParams }: { params: 
   );
   const unconfirmed = lines.filter((l) => l.productId && !l.matchConfirmed && l.status !== "EXCLUDED").length;
   const st = QUOTE_STATUS[q.status];
+  const props = q.status === "APPROVED" && hasPermission(user, "proposals.view") ? (await proposalsForProject(q.projectId)).filter((x) => x.quotationId === q.id && x.status !== "SUPERSEDED") : [];
 
   return (
     <>
@@ -44,6 +47,17 @@ export default async function QuotationPage({ params, searchParams }: { params: 
 
       {q.status === "PENDING_APPROVAL" && <div className="notice">Waiting for the owner’s decision{q.approvalId ? <> – <Link href={`/approvals/${q.approvalId}`}>open the approval</Link></> : null}. The quotation is locked.</div>}
       {q.status === "APPROVED" && <div className="flash ok">Approved by {q.approvedBy?.name ?? "the owner"} on {q.approvedAt ? fmtDate(q.approvedAt) : ""} · valid until {q.validUntil}. Prices are frozen.{q.decisionNote ? ` Note: ${q.decisionNote}` : ""}</div>}
+      {q.status === "APPROVED" && hasPermission(user, "proposals.view") && (
+        <div className="card row between">
+          <span>
+            <b>Client proposal:</b>{" "}
+            {props.length ? props.map((x) => <Link key={x.id} href={`/proposals/${x.id}`} style={{ marginRight: 8 }}>{x.number} ({PROPOSAL_STATUS[x.status]?.label.toLowerCase()})</Link>) : <span className="muted">not prepared yet – the Proposal Agent picks this up automatically</span>}
+          </span>
+          {!props.length && hasPermission(user, "proposals.manage") && (
+            <form action={generateProposalFromQuotationAction}><input type="hidden" name="quotationId" value={q.id} /><input type="hidden" name="back" value={`/quotations/${q.id}`} /><SubmitButton className="small">Prepare proposal</SubmitButton></form>
+          )}
+        </div>
+      )}
       {["REVISION_REQUESTED", "REJECTED"].includes(q.status) && q.decisionNote && <div className="notice"><b>Owner:</b> {q.decisionNote}</div>}
       {canEdit && pricesChangedSince > 0 && <div className="notice">{pricesChangedSince} item price(s) changed since this draft was priced. Re-price to use current prices.</div>}
 

@@ -310,14 +310,17 @@ export async function cancelFollowUpAction(fd: FormData) {
   });
 }
 
+/** Phase 7: lead-based quotes are retired – proposals are built from approved project quotations. */
+const LEGACY_RETIRED = "Legacy sales quotes are retired. Create the project, complete the inspection and technical validation, then use Quotations and Proposals.";
+
 export async function generateProposalAction(fd: FormData) {
   const user = await requireUser();
   const id = str(fd, "leadId");
   let proposalId = "";
   await run(`/sales/leads/${id}`, async () => {
-    const p = await generateProposal(id, { userId: user.id, revisionNotes: str(fd, "revisionNotes") || undefined });
-    proposalId = p.id;
-  }, () => `/sales/proposals/${proposalId}?ok=Proposal%20generated`);
+    void generateProposal; void user; void proposalId;
+    throw new Error(LEGACY_RETIRED);
+  });
 }
 
 export async function updateCommercialsAction(fd: FormData) {
@@ -333,8 +336,8 @@ export async function requestSendAction(fd: FormData) {
   const user = await requireUser();
   const id = str(fd, "proposalId");
   await run(`/sales/proposals/${id}`, async () => {
-    const r = await requestProposalSend(id, { userId: user.id });
-    return r.status === "SENT" ? "Proposal sent" : "Sent to owner for approval";
+    void requestProposalSend; void user;
+    throw new Error(LEGACY_RETIRED);
   });
 }
 

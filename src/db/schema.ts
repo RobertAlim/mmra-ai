@@ -12,6 +12,7 @@
  *   TECHNICAL         technical_reports, technical_bom_items, technical_validations   (Phase 4)
  *   PRICING           products (item master), pricing_rules, suppliers, supplier_prices, item_price_history (Phase 5)
  *   QUOTATIONS        quotations, quotation_items, quotation_item_mappings   (Phase 6)
+ *   PROPOSALS         proposal_templates, client_proposals   (Phase 7; legacy lead-based `proposals` retired)
  *   AI AGENTS         ai_agents, agent_tasks, agent_executions, agent_messages, agent_usage_logs,
  *                     model_prices, research_cache
  * Carried over from the Sales & Marketing module (refactored in later phases)
@@ -1019,6 +1020,64 @@ export const quotationItemMappings = pgTable("quotation_item_mappings", {
   updatedAt: updatedAt(),
 });
 
+// ───────────────────────────── CLIENT PROPOSALS (Phase 7) ─────────────────────────────
+// A proposal is the client-facing document built on an owner-approved quotation. It is released only
+// after the owner's PROPOSAL_RELEASE approval; the approved version is archived (PDF + snapshot).
+
+export const proposalTemplates = pgTable("proposal_templates", {
+  id: id(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  sections: text("sections").notNull().default("[]"), // JSON TemplateSection[]
+  isDefault: boolean("is_default").notNull().default(false),
+  active: boolean("active").notNull().default(true),
+  createdBy: text("created_by").notNull().default("system"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const clientProposals = pgTable(
+  "client_proposals",
+  {
+    id: id(),
+    number: text("number").notNull().unique(), // PRP-2026-0001
+    projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "restrict" }),
+    quotationId: uuid("quotation_id").notNull().references(() => quotations.id, { onDelete: "restrict" }),
+    templateId: uuid("template_id").references(() => proposalTemplates.id, { onDelete: "set null" }),
+    revision: integer("revision").notNull().default(1),
+    status: text("status").notNull().default("DRAFT"), // DRAFT | PENDING_APPROVAL | REVISION_REQUESTED | APPROVED | SENT | ACCEPTED | DECLINED | REJECTED | SUPERSEDED
+    title: text("title").notNull(),
+    sections: text("sections").notNull().default("[]"), // JSON ProposalSection[]
+    recipientContactId: uuid("recipient_contact_id").references(() => clientContacts.id, { onDelete: "set null" }),
+    recipientName: text("recipient_name").notNull().default(""),
+    recipientEmail: text("recipient_email").notNull().default(""),
+    coverMessage: text("cover_message").notNull().default(""),
+    aiStatus: text("ai_status").notNull().default("PENDING"), // COMPLETED | UNAVAILABLE | FAILED | PARTIAL
+    aiNote: text("ai_note").notNull().default(""),
+    approvalId: uuid("approval_id"),
+    approvedById: uuid("approved_by_id").references(() => users.id, { onDelete: "set null" }),
+    approvedAt: ts("approved_at"),
+    decisionNote: text("decision_note").notNull().default(""),
+    archiveSnapshot: text("archive_snapshot").notNull().default(""), // JSON frozen at approval
+    pdfKey: text("pdf_key").notNull().default(""),
+    pdfSha256: text("pdf_sha256").notNull().default(""),
+    pdfSize: integer("pdf_size"),
+    archiveNote: text("archive_note").notNull().default(""),
+    shareToken: text("share_token").unique(),
+    sentAt: ts("sent_at"),
+    sentById: uuid("sent_by_id").references(() => users.id, { onDelete: "set null" }),
+    sentTo: text("sent_to").notNull().default(""),
+    viewedAt: ts("viewed_at"),
+    clientResponse: text("client_response").notNull().default(""),
+    respondedAt: ts("responded_at"),
+    version: integer("version").notNull().default(1),
+    createdBy: text("created_by").notNull().default("system"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("client_proposals_project_idx").on(t.projectId), index("client_proposals_status_idx").on(t.status)],
+);
+
 // ───────────────────────────── SALES & MARKETING ─────────────────────────────
 
 export const optOuts = pgTable(
@@ -1287,6 +1346,13 @@ export const quotationsRelations = relations(quotations, ({ one, many }) => ({
 export const quotationItemsRelations = relations(quotationItems, ({ one }) => ({
   quotation: one(quotations, { fields: [quotationItems.quotationId], references: [quotations.id] }),
   product: one(products, { fields: [quotationItems.productId], references: [products.id] }),
+}));
+export const clientProposalsRelations = relations(clientProposals, ({ one }) => ({
+  project: one(projects, { fields: [clientProposals.projectId], references: [projects.id] }),
+  quotation: one(quotations, { fields: [clientProposals.quotationId], references: [quotations.id] }),
+  template: one(proposalTemplates, { fields: [clientProposals.templateId], references: [proposalTemplates.id] }),
+  approvedBy: one(users, { fields: [clientProposals.approvedById], references: [users.id] }),
+  recipient: one(clientContacts, { fields: [clientProposals.recipientContactId], references: [clientContacts.id] }),
 }));
 export const projectsRelations = relations(projects, ({ one, many }) => ({
   client: one(clients, { fields: [projects.clientId], references: [clients.id] }),

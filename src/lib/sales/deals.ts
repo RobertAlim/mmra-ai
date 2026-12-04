@@ -148,6 +148,33 @@ export async function prepareHandoff(dealApprovalId: string) {
   return handoff;
 }
 
+/** Standard installation task list created when a project is authorized for execution. */
+export async function createExecutionTasks(projectId: string, start: Date, durationDays: number) {
+  const template = [
+    "Confirm site survey & final camera positions with customer",
+    "Procure / reserve equipment per approved bill of materials",
+    "Schedule installation team and confirm date with customer",
+    "Cabling, mounting and camera installation",
+    "Recorder (NVR/DVR) setup, storage & retention configuration",
+    "Remote viewing / mobile app configuration",
+    "Testing & commissioning (day/night image check)",
+    "Customer orientation & handover documents",
+    "Obtain customer acceptance sign-off",
+  ];
+  const { createTask: mk } = await import("@/lib/tasks");
+  for (const [i, title] of template.entries()) {
+    await mk({
+      title,
+      projectId,
+      department: "CCTV_PROJECT",
+      assigneeAgentKey: i === 0 || i >= 7 ? AGENT_KEYS.PROJECT_MANAGER : AGENT_KEYS.INSTALLATION_COORDINATOR,
+      dueAt: addDays(start, Math.round((durationDays * i) / template.length)),
+      createdBy: "AUTHORIZE PROJECT",
+      dedupe: false,
+    });
+  }
+}
+
 /**
  * The explicit AUTHORIZE PROJECT action (owner only). Only here is the CCTV project created and the
  * CCTV project workforce activated for it.
@@ -187,29 +214,7 @@ export async function authorizeProject(handoffId: string, owner: { id: string; e
     .set({ status: "APPROVED", decidedById: owner.id, decidedAt: now, decisionNote: "AUTHORIZE PROJECT" })
     .where(and(eq(approvals.type, "PROJECT_ACTIVATION"), eq(approvals.entityId, h.id), inArray(approvals.status, ["PENDING", "REVISION_REQUESTED"])));
 
-  const template = [
-    "Confirm site survey & final camera positions with customer",
-    "Procure / reserve equipment per approved bill of materials",
-    "Schedule installation team and confirm date with customer",
-    "Cabling, mounting and camera installation",
-    "Recorder (NVR/DVR) setup, storage & retention configuration",
-    "Remote viewing / mobile app configuration",
-    "Testing & commissioning (day/night image check)",
-    "Customer orientation & handover documents",
-    "Obtain customer acceptance sign-off",
-  ];
-  const { createTask: mk } = await import("@/lib/tasks");
-  for (const [i, title] of template.entries()) {
-    await mk({
-      title,
-      projectId: project.id,
-      department: "CCTV_PROJECT",
-      assigneeAgentKey: i === 0 || i >= 7 ? AGENT_KEYS.PROJECT_MANAGER : AGENT_KEYS.INSTALLATION_COORDINATOR,
-      dueAt: addDays(start, Math.round((h.durationDays * i) / template.length)),
-      createdBy: "AUTHORIZE PROJECT",
-      dedupe: false,
-    });
-  }
+  await createExecutionTasks(project.id, start, h.durationDays);
   await changeStage(h.leadId, "PROJECT_ACTIVATED", { system: true, userId: owner.id }, `Project ${project.code} authorized by owner`);
   await addActivity(h.leadId, "APPROVAL", `AUTHORIZE PROJECT executed by ${owner.email}. Project ${project.code} activated for execution and the CCTV project workforce started.`, { userId: owner.id });
   await logExecution({ action: "project.authorize", status: "SUCCESS", entityType: "project", entityId: project.id, detail: `${project.code} by ${owner.email}` });

@@ -28,6 +28,7 @@ export default async function ProposalPage({ params, searchParams }: { params: P
         <a className="btn secondary" href={quotationLink(p.id)} target="_blank" rel="noreferrer">Customer quotation view</a>
       </PageHeader>
       <Flash sp={sp} />
+      <div className="notice">Legacy lead-based quotes are retired (read only). New quotations and client proposals are created from validated projects under <a href="/quotations">Quotations</a> and <a href="/proposals">Proposals</a>.</div>
       {snap.warnings?.length ? <div className="notice">{snap.warnings.join(" · ")}</div> : null}
 
       <div className="grid g2">

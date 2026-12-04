@@ -57,7 +57,7 @@ export const NAV: NavGroup[] = [
     links: [
       { href: "/quotations", label: "Quotations", perm: ["quotations.view"] },
       { href: "/approvals", label: "Approvals", perm: ["approvals.view"] },
-      { href: "/sales/proposals", label: "Legacy sales quotes", perm: ["quotations.view"] },
+      { href: "/sales/proposals", label: "Legacy quotes (read only)", perm: ["quotations.view"] },
       { href: "/sales/approvals", label: "Sales approvals", perm: ["approvals.view"] },
     ],
   },
@@ -66,7 +66,10 @@ export const NAV: NavGroup[] = [
     label: "Proposals",
     icon: "file",
     perm: ["proposals.view"],
-    links: [{ href: "/proposals", label: "Project proposals", perm: ["proposals.view"], phase: 7 }],
+    links: [
+      { href: "/proposals", label: "Client proposals", perm: ["proposals.view"] },
+      { href: "/proposals/templates", label: "Templates", perm: ["proposals.manage"] },
+    ],
   },
   {
     key: "pricing",

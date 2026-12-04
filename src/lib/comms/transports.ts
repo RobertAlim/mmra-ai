@@ -34,7 +34,7 @@ export function emailDriver(): EmailDriver {
   return (process.env.EMAIL_DRIVER || "brevo").trim().toLowerCase() === "smtp" ? "smtp" : "brevo";
 }
 
-function emailStatus() {
+export function emailStatus() {
   const from = process.env.EMAIL_FROM;
   if (emailDriver() === "brevo") {
     const ok = !!(process.env.BREVO_API_KEY && from && parseAddress(from));
@@ -65,7 +65,13 @@ function getMailer() {
   return mailer;
 }
 
-async function sendViaBrevo(to: string, subject: string, text: string, html?: string, headers?: Record<string, string>) {
+export interface EmailAttachment {
+  name: string;
+  content: Buffer;
+  contentType: string;
+}
+
+async function sendViaBrevo(to: string, subject: string, text: string, html?: string, headers?: Record<string, string>, attachments?: EmailAttachment[]) {
   const sender = parseAddress(process.env.EMAIL_FROM ?? "");
   const recipient = parseAddress(to);
   if (!sender) throw new Error("EMAIL_FROM is not a valid address");
@@ -80,6 +86,7 @@ async function sendViaBrevo(to: string, subject: string, text: string, html?: st
       textContent: text,
       ...(html ? { htmlContent: html } : {}),
       ...(headers && Object.keys(headers).length ? { headers } : {}),
+      ...(attachments?.length ? { attachment: attachments.map((a) => ({ name: a.name, content: a.content.toString("base64") })) } : {}),
     }),
   });
   const data = (await res.json().catch(() => ({}))) as { messageId?: string; message?: string; code?: string };
@@ -87,11 +94,19 @@ async function sendViaBrevo(to: string, subject: string, text: string, html?: st
   return data.messageId ?? "";
 }
 
-export async function sendEmail(to: string, subject: string, text: string, html?: string, headers?: Record<string, string>) {
+export async function sendEmail(to: string, subject: string, text: string, html?: string, headers?: Record<string, string>, attachments?: EmailAttachment[]) {
   const status = emailStatus();
   if (!status.configured) throw new Error(`Email is not configured (${status.detail})`);
-  if (emailDriver() === "brevo") return sendViaBrevo(to, subject, text, html, headers);
-  const info = await getMailer().sendMail({ from: process.env.EMAIL_FROM, to, subject, text, html, headers });
+  if (emailDriver() === "brevo") return sendViaBrevo(to, subject, text, html, headers, attachments);
+  const info = await getMailer().sendMail({
+    from: process.env.EMAIL_FROM,
+    to,
+    subject,
+    text,
+    html,
+    headers,
+    attachments: attachments?.map((a) => ({ filename: a.name, content: a.content, contentType: a.contentType })),
+  });
   return info.messageId as string;
 }
 

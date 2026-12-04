@@ -79,6 +79,11 @@ export async function decideApproval(
         }
         break;
       }
+      case "PROPOSAL_RELEASE": {
+        const { onProposalDecision } = await import("./proposals/service");
+        await onProposalDecision(approvalId, decision, note, user.id);
+        break;
+      }
       case "QUOTATION_APPROVAL": {
         const { onQuotationDecision } = await import("./quotations/service");
         await onQuotationDecision(approvalId, decision, note, user.id);
@@ -93,7 +98,10 @@ export async function decideApproval(
         await onDealDecision(approvalId, decision, note, user.id);
         break;
       case "PROJECT_ACTIVATION":
-        await onActivationDecision(approvalId, decision as "REJECTED" | "REVISION_REQUESTED", note, user.id);
+        if (appr.entityType === "project") {
+          const { onProjectActivationDecision } = await import("./proposals/service");
+          await onProjectActivationDecision(approvalId, decision as "REJECTED" | "REVISION_REQUESTED", note, user.id);
+        } else await onActivationDecision(approvalId, decision as "REJECTED" | "REVISION_REQUESTED", note, user.id);
         break;
     }
   } catch (e) {

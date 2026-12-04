@@ -94,7 +94,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     { href: "/sales/leads/new", label: "New Lead", icon: Plus, perm: hasPermission(user, "leads.manage"), primary: true },
     { href: "/projects/new", label: "New Project", icon: Layers, perm: hasPermission(user, "projects.manage") },
     { href: "/inspections", label: "Site Inspection", icon: ClipboardList, perm: hasPermission(user, "inspections.view", "inspections.edit_assigned") },
-    { href: "/sales/proposals", label: "Create Quotation", icon: ReceiptText, perm: hasPermission(user, "quotations.manage") },
+    { href: "/quotations", label: "Quotations", icon: ReceiptText, perm: hasPermission(user, "quotations.view") },
     { href: "/proposals", label: "Generate Proposal", icon: FileText, perm: hasPermission(user, "proposals.manage") },
   ].filter((a) => a.perm);
 
@@ -139,7 +139,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <Kpi icon={ClipboardList} tone="orange" title="Site Inspections" value={d.kpis.siteInspections} sub="Not yet validated" href="/inspections" />
             <Kpi icon={Cog} tone="sky" title="Technical Assessments" value={d.kpis.technicalPending} sub="Awaiting validation" href="/technical?status=FOR_VALIDATION" />
             <Kpi icon={ReceiptText} tone="violet" title="Quotations" value={d.kpis.quotationsPending} sub="Awaiting owner approval" href="/quotations?status=PENDING_APPROVAL" />
-            <Kpi icon={FileSignature} tone="orange" title="Proposals" value={d.kpis.proposalsPending} sub="For approval" href="/approvals" />
+            <Kpi icon={FileSignature} tone="orange" title="Proposals" value={d.kpis.proposalsPending} sub="Awaiting owner release" href="/proposals?status=PENDING_APPROVAL" />
           </div>
 
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">

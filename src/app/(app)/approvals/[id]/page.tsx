@@ -230,6 +230,26 @@ export default async function ApprovalDetail({ params, searchParams }: { params:
         </div>
       )}
 
+      {type === "PROPOSAL_RELEASE" && payload.proposalId && (
+        <div className="card">
+          <div className="row between">
+            <h2 style={{ margin: 0 }}>Proposal {payload.number}</h2>
+            <span className="row">
+              <a className="btn secondary" href={`/api/proposals/${payload.proposalId}/pdf`} target="_blank" rel="noreferrer">Preview PDF</a>
+              <Link className="btn secondary" href={`/proposals/${payload.proposalId}`}>Open proposal</Link>
+            </span>
+          </div>
+          <dl className="kv" style={{ marginTop: 10 }}>
+            <dt>Title</dt><dd>{payload.title}</dd>
+            <dt>Recipient</dt><dd>{payload.recipient}</dd>
+            <dt>Quotation</dt><dd>{payload.quotation} · {money(payload.total)} · valid until {payload.validUntil}</dd>
+          </dl>
+          <h3 style={{ marginTop: 10 }}>Cover email</h3>
+          <div className="small" style={{ whiteSpace: "pre-wrap" }}>{payload.coverMessage}</div>
+          <p className="small muted" style={{ marginTop: 8 }}>Approving freezes and archives this version (PDF + fingerprint). It is sent only when someone clicks “Send to client”.</p>
+        </div>
+      )}
+
       {canDecide && type !== "OUTBOUND_MESSAGE" && (
         <div className="card">
           <h2>Decision</h2>

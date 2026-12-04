@@ -88,7 +88,7 @@ Tables added in later phases (already designed, not yet migrated):
 - **Phase 4 (built)** `technical_reports` (calculations, AI draft and recommendations stored as validated JSON), `technical_bom_items`, `technical_validations`; work queued in the existing `agent_tasks`
 - **Phase 5 (built)** `suppliers`, `supplier_prices` (versioned; one ACTIVE row per item × supplier), `item_price_history` (append-only). `products` is kept as the item master (new columns `standard_cost`, `price_source`, `selected_supplier_price_id`, `selection_outdated`, `notes`) and `pricing_rules` keeps the markups – categories stay a fixed list – so the existing sales flow keeps working
 - **Phase 6 (built)** `quotations`, `quotation_items`, `quotation_item_mappings`; approvals use the existing `approvals` table (`QUOTATION_APPROVAL`, `DISCOUNT`); `products.pack_qty/pack_unit` for unit conversion.
-- **Phase 7** proposals built on approved quotations (the legacy lead-based `proposals` flow is retired then)
+- **Phase 7 (built)** `proposal_templates`, `client_proposals` (sections, recipient, release approval, archive snapshot, PDF key + SHA-256, share token, send/response). Legacy lead-based `proposals` kept read-only.
 
 Conventions: UUID keys; `created_at`/`updated_at` timestamptz; `deleted_at` soft delete on business records;
 `numeric(14,2)` money; foreign keys with explicit `ON DELETE`; indexes on status, foreign keys and time columns.
@@ -147,7 +147,7 @@ these tables end-to-end; Phase 1 creates them.
 | 4 Technical Agent | Durable agent task queue; Technical Agent analysis of the submitted inspection snapshot (text + photos) with output checked against the inspection; deterministic design calculators (cameras, recorder channels, storage + HDD/RAID options, switch ports, PoE budget, long copper runs, UPS); technical BOM without prices, labelled by source; supervisor design inputs & BOM editing; checklist validation; return / re-run | **Done** |
 | 5 Pricing & suppliers | Spreadsheet-style item master (inline edit, paste from Excel, CSV export), suppliers, versioned supplier prices with bulk paste, side-by-side comparison, owner-only price selection (incl. explicit “lowest valid price”), append-only price & markup history; quotations keep their own price snapshot | **Done** |
 | 6 Quotation Agent | Draft quotation queued on BOM validation; line→item matching (remembered, SKU, AI – confirmed by a person); unit/pack conversion; prices only from the price in use × markup; missing prices block submission; quantity overrides / exclusions / added lines with reasons; owner-direct or escalated discounts; owner-only QUOTATION_APPROVAL; approved quotations immutable; revisions | **Done** |
-| 7 Proposal Agent | Proposal templates, PDF generation, archive, final approval | Planned |
+| 7 Proposal Agent | Templates (fixed text with placeholders / automatic data / AI prose); draft on quotation approval; AI writes facts-only prose (money mentions discarded); owner-only PROPOSAL_RELEASE; deterministic PDF archived in R2 with SHA-256 + DB snapshot; send by email with PDF and private link after release only; client response; AUTHORIZE PROJECT for the project workflow; legacy lead quotes retired | **Done** |
 | 8 Multi-agent integration | Coordinator orchestration over agent_tasks/agent_messages, monitoring, notifications | Planned |
 | 9 Testing & deployment | Authorization, offline-sync, mobile and production deployment tests | Planned |
 
@@ -246,6 +246,16 @@ arithmetic, pricing, quantities, validation or status changes.
 - **Approval.** `QUOTATION_APPROVAL` is owner-only. Approve → status Approved, valid-until set, earlier approved quotation for the project superseded, handoff message to the Proposal Agent. Revision requested → editable again. Rejected → start a new revision (uses the latest validated technical report, remembered matches and current prices; terms and discount carried over).
 - **Visibility.** Unit costs, markups, cost and margin are shown only to `pricing.view` (Owner, Admin); Sales sees selling prices.
 - Migration `0005_phase6_quotations` only adds tables/columns.
+
+## 7f. Phase 7 notes – client proposals
+
+- **Trigger.** Owner approval of a quotation queues `PROPOSAL_PREP`; the Proposal Agent drafts from the default template (project → Proposal). Owner/Admin/Sales with `proposals.manage` can also prepare one from the quotation.
+- **Sections.** TEXT (placeholders such as `{{client.contact}}`, `{{project.location}}`, `{{quotation.total}}`; empty values stay visible and block release), AUTO (site assessment, scope, price table, terms – from approved data only), AI (executive summary, proposed solution – facts-only; any text mentioning money is discarded; AI unavailable → “to be written”). `[[TO BE WRITTEN]]` marks text a person must supply (default “Why us” section – no invented credentials).
+- **Release.** Submission requires all sections complete, a recipient email, a cover email and the quotation still Approved and unexpired. `PROPOSAL_RELEASE` is owner-only. Approval freezes a JSON snapshot, renders the PDF (pdfkit, fixed document dates → identical bytes for the same snapshot), stores SHA-256 and, when R2 is configured, archives it under `projects/<code>/proposals/<number>-r<rev>.pdf`.
+- **Sending.** Only after release, by a person (`proposals.manage` or `communications.send`): opt-out check, PDF regenerated and verified against the archived hash (refuses to send on mismatch), email with PDF attachment + private link `/p/<token>` (visible only once sent; marks first view). Logged in `messages`, project history and audit log.
+- **Response & activation.** Recording “accepted” (with a note) sets the project's contract value, moves it to Awaiting Authorization and creates an owner-only `PROJECT_ACTIVATION` approval that can only be completed with AUTHORIZE PROJECT on the project page (start date + duration → In progress + standard installation tasks).
+- **Legacy.** The lead-based quote generator and its scheduler batch are retired; existing legacy quotes remain readable.
+- Migration `0006_phase7_client_proposals` only adds tables. New dependency: `pdfkit`.
 
 ## 8. Changes to rules from the first implementation (please confirm)
 
