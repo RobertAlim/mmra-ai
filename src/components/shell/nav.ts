@@ -122,3 +122,28 @@ export function visibleNav(perms: readonly string[]) {
     .map((g) => ({ ...g, links: g.links?.filter((l) => ok(l.perm)) }))
     .filter((g) => g.href || (g.links && g.links.length));
 }
+
+/** Does `href` match the current path? "/" only matches exactly; other links also match their sub-pages. */
+export function matches(pathname: string, href: string) {
+  return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/**
+ * Resolves the ONE navigation item for the current route: an exact match wins, otherwise the longest
+ * matching prefix (so /sales/communications selects "Communications", not "Sales overview").
+ * When the same link exists in two groups (e.g. Approvals), the group the user navigated from wins,
+ * otherwise the first group. Works on refresh, direct URLs and back/forward because it derives from the URL.
+ */
+export function resolveActive(nav: NavGroup[], pathname: string, preferGroup?: string | null) {
+  let best: { group: string; href: string; score: number } | null = null;
+  for (const g of nav) {
+    const hrefs = g.href ? [g.href] : (g.links ?? []).map((l) => l.href);
+    for (const href of hrefs) {
+      if (!matches(pathname, href)) continue;
+      const score = (pathname === href ? 10_000 : 0) + href.length + (g.key === preferGroup ? 0.5 : 0);
+      if (!best || score > best.score) best = { group: g.key, href, score };
+    }
+  }
+  return best ? { group: best.group, href: best.href } : null;
+}
+
